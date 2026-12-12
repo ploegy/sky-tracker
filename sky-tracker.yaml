@@ -1,58 +1,43 @@
-# Sky Tracker — Guition ESP32-4848S040 (requirements rev 4)
-# Files: sky-tracker.yaml, sat_net.h (data task: CelesTrak element sets, propagation),
-# sat_tracker.h (scheduling + drawing), sky_math.h (geometry, Sun, Moon), sgp4.h
-# (SGP4/SDP4), sky_stars.h (star catalogue). Orbits come from CelesTrak: no API key.
+# Sky Tracker — Guition JC8048W550 (800x480 ST7262 RGB + GT911)
+# Adapted from Guition ESP32-4848S040 (requirements rev 4)
 
 substitutions:
   manifest_url: https://akcoder.github.io/sky-tracker/manifest.json  # UI-68
-  fw_version: "4.6.64"      # project version: HA device info and the settings page (bump on every install)
+  fw_version: "4.6.64"      # project version: HA device info and the settings page
   name: sky-tracker
   friendly_name: Sky Tracker
-  observer_lat: "61.581"     # defaults only; the live values are the Observer Latitude /
-  observer_lon: "-149.439"  # Longitude entities, editable on the settings page (UI-16)
-  observer_alt_m: "100"
+  observer_lat: "53.079"
+  observer_lon: "7.392"
+  observer_alt_m: "6"
   sat_group: "visual"     # DATA-2: CelesTrak GP group for the satellite layer (~160 brightest)
-  starlink_radius: "80"   # DATA-3/UI-39: default LEO cone (radius from overhead; 80 = above 10° elevation); the LEO Cone entity sets it (15-90)
+  starlink_radius: "80"   # DATA-3/UI-39: default LEO cone (radius from overhead; 80 = above 10° elevation)
   map_heading: "0"        # UI-15: compass direction at the top of the map (0 = north)
   ap_name: Sky Tracker    # the open fallback AP (renamed with the MAC suffix at boot)
-  timezone: America/Anchorage  # UI-70: the zone built in, used until Home Assistant sends its own (Auto) or a choice is made
+  timezone: Europe/Berlin # UI-70: built-in zone before Home Assistant syncs
   tracker_common_url: https://github.com/akcoder/tracker-common
-  tracker_common_ref: v0.4.6   # a tag, so a change in tracker-common cannot break this build (keep ../tracker-common on it: the host tests use that checkout)
-  backlight_min: "0.10"   # HW-6: lowest PWM duty that is still visible; raise if the
-                          # panel goes dark at the bottom of the brightness slider
-  # HW-8/HW-9: optional GPS and compass (README "Hardware"; compass: docs/wiring_compass.svg)
-  gps_rx_pin: "42"        # GPS TX -> GPIO42 (module pin 35); found by the pin scan (RXD0 is
-                          # shared with the USB-serial chip, which drowns a GPS out)
-  # (the compass's SDA / SCL pins are found at run time among GPIO 1, 2, 40 and 41, HW-9c)
-  wifi_name: "your Wi-Fi network"  # shown on the Wi-Fi status page while connecting
+  tracker_common_ref: v0.4.6
+  backlight_min: "0.10"   # HW-6: lowest PWM duty that is still visible
+  gps_rx_pin: "44"        # Remapped from 42 (PCLK on JC8048W550) to rear JST RX GPIO44
+  wifi_name: "your Wi-Fi network"
 
 esphome:
   name: ${name}
-  name_add_mac_suffix: true       # every unit gets its own name
+  name_add_mac_suffix: true
   friendly_name: ${friendly_name}
-  project:                       # NET-9: shown in HA's device info
+  project:
     name: akcoder.sky_tracker
     version: "${fw_version}"
   build_flags:
-    # PERF-8: LVGL tracks 32 dirty areas by default and redraws the WHOLE screen when
-    # they overflow. Every moving marker dirties two areas, so ~16 moving markers
-    # forced a full-screen PSRAM redraw each tick and the panel jumped. ESPHome
-    # passes -D flags to every IDF component, LVGL included, so layouts agree.
     - "-DLV_INV_BUF_SIZE=128"
   platformio_options:
-    # UI-80: LVGL's QR code for the launch countdown's webcast link. ESPHome's lv_conf.h turns
-    # off every LVGL part its widgets don't use, unless a define here (and only here) sets it.
     build_flags:
       - "-DLV_USE_QRCODE=1"
-      - "-DLV_USE_SNAPSHOT=1"        # UI-69o: the screen snapshot behind the animations
+      - "-DLV_USE_SNAPSHOT=1"
   on_boot:
-    - priority: 1100               # HW-7: before the SPI bus (1000) and the panel init
+    - priority: 1100
       then:
         - lambda: |-
-            sat::sdfw::boot_probe();             // UI-66: the only look at the card (shares 47/48)
-            tracker::panel_soft_reset(39, 48, 47);   // CS, SCK, MOSI of GUITION-4848S040
-            // NET-2: fallback AP named "Sky Tracker - XXXX" (last 4 hex digits of the MAC).
-            // Set before Wi-Fi starts (setup priority 250); ESPHome's ssid: must be a literal.
+            sat::sdfw::boot_probe();
             uint8_t mac[6];
             get_mac_address_raw(mac);
             char ssid[33];
@@ -60,31 +45,28 @@ esphome:
             auto ap = id(wifi_comp).get_ap();
             ap.set_ssid(ssid);
             id(wifi_comp).set_ap(ap);
-    - priority: -200               # UI-68: first update check once the boot downloads are done
-      then:                        # (at boot it ran out of memory for a second TLS connection)
+    - priority: -200
+      then:
         - delay: 3min
         - lambda: sat::upd::check_quiet("boot");
-    - priority: 215                # NET-8: SNTP sets up at 220 and would ask for the time before Wi-Fi is up: stopped at once
+    - priority: 215
       then:
         - lambda: sat::sntp_hold();
-    - priority: 600                # NET-10: sun tab icon; before web_server's setup (249)
+    - priority: 600
       then:
         - lambda: |-
             tracker::web::install({skyweb::FAVICON_SVG, skyweb::HEADER_SVG, sizeof(skyweb::HEADER_SVG) - 1,
-                                   "https://github.com/akcoder/sky-tracker", "Sky Tracker ${fw_version}"});  // NET-10: tab icon, header badge, logo link
-            skydiag::install("${fw_version}");  // FAIL-10: before the API takes the crash record
+                                   "https://github.com/akcoder/sky-tracker", "Sky Tracker ${fw_version}"});
+            skydiag::install("${fw_version}");
     - priority: -100
       then:
         - lambda: |-
-            // BOOT-2: the boot screen (logo, "Loading") on the panel before the slow start-up below;
-            // LVGL draws nothing until setup ends, so one frame is forced now; the light writes its
-            // restored level only from loop(), after setup, so the backlight is set here too
-            sat::logo_show(id(boot_logo), 200);   // UI-65
-            sat::logo_meteor(id(boot_logo), 1);   // UI-67a: the shooting star on the boot logo too
+            sat::logo_show(id(boot_logo), 200);
+            sat::logo_meteor(id(boot_logo), 1);
             lv_refr_now(nullptr);
             {
               float b = 0.0f;
-              id(backlight).current_values_as_brightness(&b);  // HW-3: the restored level, gamma applied
+              id(backlight).current_values_as_brightness(&b);
               id(backlight_pwm).set_level(b);
             }
             sat::Config c;
@@ -92,7 +74,7 @@ esphome:
             c.lon = std::isnan(id(obs_lon).state) ? ${observer_lon} : id(obs_lon).state;
             c.alt_m = ${observer_alt_m};
             c.sat_group = "${sat_group}";
-            c.starlink_radius = std::isnan(id(leo_cone).state) ? ${starlink_radius} : (int) id(leo_cone).state;  // UI-39
+            c.starlink_radius = std::isnan(id(leo_cone).state) ? ${starlink_radius} : (int) id(leo_cone).state;
             sat::Widgets w;
             w.sky = id(sky_box);
             w.status = id(hdr_status);
@@ -108,50 +90,49 @@ esphome:
             w.list = id(list_table)->obj;
             w.label_font = id(mono12)->get_lv_font();
             w.title_font = id(mono16)->get_lv_font();
-            w.card_font = id(mono14)->get_lv_font();        // UI-24: card body +2 pt
-            w.alert_font = id(mono15)->get_lv_font();       // UI-41: alerts, one size
-            w.card_title_font = id(mono18)->get_lv_font();  // UI-24: card title +2 pt
-            w.icon_font = id(mdi_icon14)->get_lv_font();  // debris trash glyph
-            w.card_icon_font = id(mdi_card20)->get_lv_font();  // UI-30: details-card type icon
-            w.card_icon_big = id(mdi_card40)->get_lv_font();   // UI-30: the same at 40 px on the card
-            sat::sntp_hold();  // NET-8: SNTP waits for Wi-Fi (restarted in wifi on_connect)
-            sat::set_heading(id(map_heading).state);  // restored values, applied before drawing
+            w.card_font = id(mono14)->get_lv_font();
+            w.alert_font = id(mono15)->get_lv_font();
+            w.card_title_font = id(mono18)->get_lv_font();
+            w.icon_font = id(mdi_icon14)->get_lv_font();
+            w.card_icon_font = id(mdi_card20)->get_lv_font();
+            w.card_icon_big = id(mdi_card40)->get_lv_font();
+            sat::sntp_hold();
+            sat::set_heading(id(map_heading).state);
             sat::set_24h(id(clock_24h).state);
             sat::set_miles(id(use_miles).state);
             sat::set_debris(id(show_debris).state);
             sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
             sat::set_stars(id(show_stars).state, id(stars_after_dusk).state);
             sat::set_trails(id(show_trails).state);
-            sat::set_planets(id(show_planets).state);  // UI-40
-            sat::set_milky_way(id(show_milky_way).state);  // UI-64
-            sat::set_comets(id(show_comets).state);        // UI-63
-            sat::set_alerts(id(aurora_alerts).state, id(planet_alerts).state);  // UI-41a
-            sat::set_sky_alerts(id(sky_alerts).state);  // UI-47..51
-            sat::set_alert_kinds(id(station_alerts).state, id(launch_alerts).state, id(event_alerts).state);  // UI-41e
-            sat::set_stations(id(show_stations).state);  // UI-52b
-            sat::set_lunar_alerts(id(lunar_alerts).state);  // UI-41f
-            sat::set_solar_alerts(id(solar_alerts).state);  // UI-41k
-            sat::set_swx_alerts(id(swx_alerts).state);          // UI-73
-            sat::set_reentry_alerts(id(reentry_alerts).state);  // UI-74
-            sat::set_history_alerts(id(history_alerts).state);  // UI-77
-            sat::set_comet_alerts(id(comet_alerts).state);  // UI-41g
-            sat::set_splash_alerts(id(splash_alerts).state);  // UI-41h
-            sat::set_night(id(night_mode).state);      // UI-45
+            sat::set_planets(id(show_planets).state);
+            sat::set_milky_way(id(show_milky_way).state);
+            sat::set_comets(id(show_comets).state);
+            sat::set_alerts(id(aurora_alerts).state, id(planet_alerts).state);
+            sat::set_sky_alerts(id(sky_alerts).state);
+            sat::set_alert_kinds(id(station_alerts).state, id(launch_alerts).state, id(event_alerts).state);
+            sat::set_stations(id(show_stations).state);
+            sat::set_lunar_alerts(id(lunar_alerts).state);
+            sat::set_solar_alerts(id(solar_alerts).state);
+            sat::set_swx_alerts(id(swx_alerts).state);
+            sat::set_reentry_alerts(id(reentry_alerts).state);
+            sat::set_history_alerts(id(history_alerts).state);
+            sat::set_comet_alerts(id(comet_alerts).state);
+            sat::set_splash_alerts(id(splash_alerts).state);
+            sat::set_night(id(night_mode).state);
             sat::setup(c, w);
-            sat::vs::install(id(main_display));  // PERF-14: status-line changes drawn behind the scan
+            sat::vs::install(id(main_display));
             sat::night_install();
             sat::settings_bind(id(ta_heading), id(ta_lat), id(ta_lon), id(sw_24h), id(settings_status));
-            sat::settings_title = id(settings_title);  // UI-16a: names the open tab
+            sat::settings_title = id(settings_title);
             sat::settings_bind_dms(id(sw_dms), id(box_lat_dd), id(box_lat_dms), id(ta_lat_d), id(ta_lat_m),
                                    id(ta_lat_s), id(lat_hemi), id(box_lon_dd), id(box_lon_dms), id(ta_lon_d),
                                    id(ta_lon_m), id(ta_lon_s), id(lon_hemi));
             sat::settings_set_dms(id(coord_dms));
-            // HW-9: the compass's saved calibration (its pins and chip are found at run time, HW-9c)
             sat::hw::set_calibration(id(cal_cx), id(cal_cy), id(cal_sx), id(cal_sy), id(cal_ok));
-            sat::hw::gps_diag_init(${gps_rx_pin});  // HW-8a: the RX pin's edge counter (the pin is shown in GPS Diagnostic)
-            sat::logo_show(id(about_logo), 112);  // UI-67
-            sat::logo_meteor(id(about_logo));     // UI-67a
-            sat::dino::set_font(id(mono16)->get_lv_font());  // UI-83: the logo's egg
+            sat::hw::gps_diag_init(${gps_rx_pin});
+            sat::logo_show(id(about_logo), 112);
+            sat::logo_meteor(id(about_logo));
+            sat::dino::set_font(id(mono16)->get_lv_font());
             {
               char d[24], b[64];
               tracker::about::tidy_date(__DATE__, d, sizeof(d));
@@ -159,36 +140,30 @@ esphome:
               lv_label_set_text(id(about_built), b);
             }
             sat::sdfw::init("${fw_version}", id(setup_title)->get_lv_font(), id(mono16)->get_lv_font(),
-                            id(mono12)->get_lv_font());  // UI-66
-            // NET-14: the update check and install wait for the data task to go quiet
-            // UI-12: an install (the web page's, HA's, the IDE's, GitHub's) pauses the data task, shows the map
-            // and puts up the install card; a failed one resumes the data task
+                            id(mono12)->get_lv_font());
             tracker::upd::ota_hook_begin = []() {
               sat::ota_begin();
               id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 50);
             };
             tracker::upd::ota_hook_error = []() { sat::ota_error(); };
-            // UI-44: the package's Backlight number asks us for tonight's brightness factor
             tracker::display::factor_now = []() { return sat::auto_bright_factor(); };
-            sat::upd::set_button(id(upd_btn));  // UI-68a: our icon, before init (which would make its own)
+            sat::upd::set_button(id(upd_btn));
             sat::upd::init(id(fw_update), id(setup_title)->get_lv_font(), id(mono16)->get_lv_font(),
-                           id(mono12)->get_lv_font());  // UI-68
-            sat::upd::set_source("${manifest_url}");  // NET-13a
-            sat::rocket::init(id(mono18)->get_lv_font());  // UI-69
+                           id(mono12)->get_lv_font());
+            sat::upd::set_source("${manifest_url}");
+            sat::rocket::init(id(mono18)->get_lv_font());
             sat::rocket::set_enabled(id(launch_anim).state);
-            sat::octo::set_enabled(id(octopus_visits).state);  // UI-85
+            sat::octo::set_enabled(id(octopus_visits).state);
             sat::rocket::countdown_fonts(id(mono72)->get_lv_font(), id(mono18)->get_lv_font(), id(mono16)->get_lv_font(),
-                                         id(mono12)->get_lv_font());  // UI-76
+                                         id(mono12)->get_lv_font());
             sat::rocket::set_countdown(id(launch_countdown).state);
-            sat::rocket::play_boot();  // UI-69k: a launch over the boot screen (Launch Animation on)
-            lv_label_set_text(id(wifi_title), "Connecting to Wi-Fi");  // BOOT-2: start-up done
-            sat::tz::init();  // UI-70
+            sat::rocket::play_boot();
+            lv_label_set_text(id(wifi_title), "Connecting to Wi-Fi");
+            sat::tz::init();
 
 esp32:
   board: esp32-s3-devkitc-1
   flash_size: 16MB
-  # DATA-10: 4 MB "skydata" partition for the orbital-data cache (two 5.75 MB app
-  # slots remain). Changing the table needs one USB flash; OTA can't move partitions.
   partitions:
     - name: skydata
       type: data
@@ -197,95 +172,130 @@ esp32:
   framework:
     type: esp-idf
     advanced:
-      # UI-66: firmware from a microSD card. ESPHome leaves these IDF parts out by default.
       include_builtin_idf_components: [fatfs, sdmmc, esp_driver_sdmmc, wear_levelling]
-      disable_vfs_support_dir: false   # opendir/readdir on the card
+      disable_vfs_support_dir: false
     sdkconfig_options:
-      # UI-66: the image's app descriptor carries the project version (ESPHome puts its own
-      # there otherwise), so a card update can read it at a fixed offset
       CONFIG_APP_PROJECT_VER_FROM_CONFIG: y
-      CONFIG_APP_PROJECT_VER: '"${fw_version}"'   # (Kconfig strings need their own quotes)
-      # UI-66: long file names on the card (sky-tracker-esp32s3.ota.bin)
+      CONFIG_APP_PROJECT_VER: '"${fw_version}"'
       CONFIG_FATFS_LFN_HEAP: y
       CONFIG_FATFS_MAX_LFN: "255"
-      # PERF-2: re-sync the RGB panel DMA every vblank so a stall can't leave the
-      # picture permanently shifted.
       CONFIG_LCD_RGB_RESTART_IN_VSYNC: y
-      # PERF-10: run code and read-only data from PSRAM (Espressif's recommendation for
-      # a PSRAM framebuffer with bounce buffers). Flash and PSRAM share one bus on the
-      # S3: flash instruction fetches starved the panel's refills (jitter), and flash
-      # writes stalled the cache entirely (shift during uploads). This replaces the
-      # need for CONFIG_LCD_RGB_ISR_IRAM_SAFE, which must still NOT be added (PERF-3).
       CONFIG_SPIRAM_XIP_FROM_PSRAM: y
-      # 64-byte cache lines: fewer, larger PSRAM bursts for the bounce-buffer copies.
       CONFIG_ESP32S3_DATA_CACHE_LINE_64B: y
-      # PERF-13: 32 KB instruction cache (default 16 KB). Code runs from PSRAM (PERF-10),
-      # which the panel scanout keeps busy; each miss costs ~1 us, and LVGL's code doesn't
-      # fit in 16 KB (one lv_obj_set_size took ~5 ms in the launch animation). Costs 16 KB of
-      # internal RAM.
       CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB: y
-      # NET-11: a 16 KB TCP receive window (default 5.7 KB): from Alaska the NOAA and NASA
-      # servers are ~100 ms away and a download can't run faster than window / round trip.
-      # lwIP and Wi-Fi buffers MUST come from PSRAM (PERF-12): in internal RAM (4.5.35) they
-      # left ~20 KB free and downloads failed ("Failed to allocate memory").
       CONFIG_LWIP_TCP_WND_DEFAULT: "16384"
       CONFIG_LWIP_TCP_RECVMBOX_SIZE: "16"
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: y
-      # NET-19: the Wi-Fi driver's hot paths are not kept in IRAM (CONFIG_ESP_WIFI_IRAM_OPT and _RX_IRAM_OPT are on by
-      # default): 18 KB of internal RAM, which the heap gets back. They run from the PSRAM the rest of the code runs from.
       CONFIG_ESP_WIFI_IRAM_OPT: n
       CONFIG_ESP_WIFI_RX_IRAM_OPT: n
-      # UI-68: all mbedTLS memory from PSRAM. From internal RAM, the update check's second TLS
-      # session (sat_net keeps one open) failed every time: "mbedtls_ssl_setup returned
-      # -0x7F00" (out of memory). Going through malloc (4.6.4) was not enough.
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
-      # NET-17: NASA's svs.gsfc.nasa.gov (the Moon picture) now answers TLS 1.2 with a "protocol version" alert and
-      # accepts only TLS 1.3 ("mbedtls_ssl_handshake returned -0x7780", "could not reach NASA"). 1.3 needs the peer
-      # certificate kept (about 4 KB, from PSRAM with the line above); the other hosts still talk 1.2.
       CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: y
       CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE: y
-      # NET-16: malloc of more than 4 KB comes from PSRAM (default 16 KB). The HTTP client's own 8 KB receive buffer
-      # went to internal RAM (~44 KB free, largest block ~31 KB) and a download failed on unit A: "Failed to allocate
-      # memory for storing decoded data", read failed after 0 bytes, "download was cut short". (Explicit
-      # heap_caps_malloc(INTERNAL) calls, such as the LVGL draw buffer and DMA, are unaffected.)
       CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "4096"
 
-# tracker-common (shared with f1-tracker): the board (panel, touch, backlight, Wi-Fi, time, OTA cards).
-# backlight.yaml: the brightness globals, the Backlight number, the Auto Brightness switch, the light's slider sync,
-# the touch wake.
-# NOT taken: its sdkconfig file (our memory and network tuning stays as it is below), BLE Improv, and its
-# diagnostics (our entity names and web order differ).
+psram:
+  mode: octal
+  speed: 80MHz
+
 packages:
   tracker_board:
     url: ${tracker_common_url}
     ref: ${tracker_common_ref}
-    files: [boards/guition-4848s040.yaml, boards/backlight.yaml]
+    files: [boards/backlight.yaml]
     refresh: 1d
 
-# UI-70: the time zone is the `timezone` substitution above, passed to the package's two time sources. It is only the
-# zone before Home Assistant's first sync: HA (2026.3+) sets the device's zone with every sync whatever the YAML says
-# (api_connection.cpp, on_get_time_response), and a chosen zone is put back by sky_tz.h. Do not `!remove` it: ESPHome
-# then bakes in the BUILD HOST's zone (time/__init__.py detect_tz), UTC on GitHub Actions and Alaska on a Mac here.
+# ------------------------------------------------------------------ Guition JC8048W550 Hardware
+i2c:
+  id: bus_a
+  sda: GPIO19
+  scl: GPIO20
+  scan: false
 
-# PERF-18: the console is UART0 (the board package's). A log line is written to it with a blocking call through a
-# 512-byte buffer: at the default 115200 baud a 100-byte line holds the calling task for ~9 ms, so a burst of
-# logging when a screen opens stalls the screen.
-# 230400: twice the default, and a rate the USB-serial chip and macOS agree on (921600 and 1 Mbaud came out as garbage).
+output:
+  - platform: ledc
+    pin: GPIO2
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    id: backlight
+    name: "Backlight"
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: rpi_dpi_rgb
+    id: main_display
+    color_order: RGB
+    invert_colors: false
+    update_interval: never
+    auto_clear_enabled: false
+    dimensions:
+      width: 800
+      height: 480
+    de_pin: GPIO40
+    hsync_pin: GPIO39
+    vsync_pin: GPIO41
+    pclk_pin: GPIO42
+    pclk_frequency: 16MHz
+    hsync_pulse_width: 4
+    hsync_back_porch: 8
+    hsync_front_porch: 8
+    vsync_pulse_width: 4
+    vsync_back_porch: 8
+    vsync_front_porch: 8
+    data_pins:
+      red:
+        - GPIO45
+        - GPIO48
+        - GPIO47
+        - GPIO21
+        - GPIO14
+      green:
+        - GPIO5
+        - GPIO6
+        - GPIO7
+        - GPIO15
+        - GPIO16
+        - GPIO4
+      blue:
+        - GPIO8
+        - GPIO3
+        - GPIO46
+        - GPIO9
+        - GPIO1
+
+touchscreen:
+  - platform: gt911
+    id: touch
+    i2c_id: bus_a
+    address: 0x5D # Change to 0x14 if touch does not respond on your board revision
+    reset_pin: GPIO38
+    update_interval: 16ms
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: ${timezone}
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+
+ota:
+  - platform: esphome
+  - platform: http_request
+
 logger:
   baud_rate: 230400
-  # PERF-23: INFO, not DEBUG. At boot DEBUG printed ~600 lines (the display's init commands, ESPHome's configuration dump):
-  # each is a blocking write to the serial port, ~1.5 s in which the main loop could not draw the loading screen.
-  # (A tag cannot be more verbose than the global level, so the debug lines of ours that matter are INFO lines.)
   level: INFO
 
-# BUILD-7: the C++ (headers, sky_extra.cpp, build flags) is the sky_tracker external component
 external_components:
   - source:
       type: git
       url: https://github.com/akcoder/sky-tracker
       ref: main
     components: [sky_tracker]
-  - source:                    # the pieces shared with f1-tracker; a tag, so a change there cannot break this build
+  - source:
       type: git
       url: ${tracker_common_url}
       ref: ${tracker_common_ref}
@@ -294,14 +304,10 @@ external_components:
 sky_tracker:
 tracker_common:
 
-# Made for ESPHome: adopt into your own ESPHome Builder from this file, and set up Wi-Fi
-# over USB with Improv (https://www.improv-wifi.com) or from the fallback access point.
 dashboard_import:
-  package_import_url: github://akcoder/sky-tracker/sky-tracker.yaml@main
+  package_import_url: github://ploegy/sky-tracker/sky-tracker.yaml@main
   import_full_config: true
 
-# PERF-20: the unit takes a command over the network, from tools/dbg.py (the API's log stream is its answer): open a
-# picture, change page, print the screen-drawing numbers. Nothing here shows in Home Assistant but an action.
 api:
   actions:
     - action: debug_cmd
@@ -311,7 +317,7 @@ api:
         - lambda: |-
             ESP_LOGI("dbg", "command: %s", cmd.c_str());
             if (strcmp(cmd.c_str(), "perf") && strcmp(cmd.c_str(), "state") && strcmp(cmd.c_str(), "reset"))
-              lv_display_trigger_activity(nullptr);  // (a command counts as a touch: the one-minute idle close would shut what it opened)
+              lv_display_trigger_activity(nullptr);
             if (!strncmp(cmd.c_str(), "page ", 5)) {
               const char *p = cmd.c_str() + 5;
               auto go = [&](int idx) { id(lvgl_comp)->show_page(idx, LV_SCREEN_LOAD_ANIM_NONE, 0); };
@@ -323,48 +329,48 @@ api:
               else ESP_LOGW("dbg", "page what? (sky list settings about debug)");
             } else {
               sat::dbg::run(cmd.c_str());
-              if (!strcmp(cmd.c_str(), "close"))  // (also off a page: the list, settings...; dbg::run closes viewers and cards)
+              if (!strcmp(cmd.c_str(), "close"))
                 id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
             }
 
 wifi:
   id: wifi_comp
-  # NET-2: the board package's open fallback AP (named by ap_name, renamed with the MAC suffix at boot, started
-  # 30 s after Wi-Fi fails) and reboot_timeout 0s: never reboot away from the AP while someone is configuring
-  on_connect:                    # NET-7: ask for the time as soon as there is a network
+  reboot_timeout: 0s
+  ap:
+    ssid: "${ap_name}"
+    ap_timeout: 30s
+  on_connect:
     - lambda: |-
         sat::sntp_kick();
-        sat::dns_check("connected");  // NET-15
-  on_disconnect:                 # NET-8: no network calls while Wi-Fi is down
+        sat::dns_check("connected");
+  on_disconnect:
     - lambda: sat::sntp_hold();
 
-web_server:                      # NET-1: built-in web UI on port 80
+web_server:
   port: 80
   version: 3
-  local: true                    # bundle the UI so it also works on the AP (no internet)
-  include_internal: true         # UI-87: the eclipse buttons are web-only (internal: not in the API or Home Assistant)
-                                 # NET-1b: so are the Sky, Satellites and ISS entities (internal: true on each)
-                                 # NET-1: firmware upload from the web page is ON
-  sorting_groups:                # NET-6: sections on the web page (HA is unaffected)
-    - id: grp_location           # the observer's place and the compass (the Settings > Location tab)
+  local: true
+  include_internal: true
+  sorting_groups:
+    - id: grp_location
       name: Location
       sorting_weight: 5
-    - id: grp_sky                # order: Location, Sky, Satellites, Celestial, Alerts, Display, ISS, System
-      name: Sky                  # (the OTA upload form is always last)
+    - id: grp_sky
+      name: Sky
       sorting_weight: 10
     - id: grp_sats
       name: Satellites
       sorting_weight: 20
-    - id: grp_celestial            # NET-6: stars, trails, planets (4.5.2)
+    - id: grp_celestial
       name: Celestial
       sorting_weight: 25
-    - id: grp_alerts             # NET-6a: the status-line alert switches, in the Alerts tab's order
+    - id: grp_alerts
       name: Alerts
       sorting_weight: 27
     - id: grp_display
       name: Display
       sorting_weight: 30
-    - id: grp_animations         # the "Play ... Animation" buttons
+    - id: grp_animations
       name: Animations
       sorting_weight: 35
     - id: grp_iss
@@ -374,33 +380,23 @@ web_server:                      # NET-1: built-in web UI on port 80
       name: System
       sorting_weight: 50
 
-# UI-68: internet updates. GitHub Actions builds every release and publishes the firmware
-# and its manifest on GitHub Pages; the device checks every hour, on Settings > Upgrade Check
-# and on the Upgrade Check button (web UI, HA).
 update:
   - platform: http_request
     id: fw_update
     name: Firmware
     icon: mdi:update
     source: ${manifest_url}
-    update_interval: never         # NET-13a: checked from the interval below, so each check is logged
+    update_interval: never
     web_server:
       sorting_group_id: grp_system
 
-# ------------------------------------------------------------------ hardware
-touchscreen:
-  - id: !extend touch
-    update_interval: 16ms          # UI-86: the GT911 was read every 50 ms (the default) against LVGL's 16 ms: most reads moved 0 px, a swipe lost its speed
-
-# (i2c: bus_a, the touch, is the board package's; the compass's own bus is made at run time, HW-9c)
-
-uart:                            # HW-8: optional GPS, receive only (NMEA, 9600 baud)
+uart:
   id: gps_uart
   rx_pin:
     number: ${gps_rx_pin}
     mode:
       input: true
-      pullup: true               # idle high when no GPS is fitted
+      pullup: true
   baud_rate: 9600
   rx_buffer_size: 1024
 
@@ -408,69 +404,59 @@ font:
   - file: "gfonts://Roboto Mono"
     id: mono12
     size: 12
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
+    bpp: 4
     glyphs: &glyphs " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz|~°·±"
   - file: "gfonts://Roboto Mono"
     id: mono16
     size: 16
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
+    bpp: 4
     glyphs: *glyphs
   - file: "gfonts://Roboto Mono"
-    id: mono14                   # UI-24: details card body (2 pt over mono12)
+    id: mono14
     size: 14
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
+    bpp: 4
     glyphs: *glyphs
   - file: "gfonts://Roboto Mono"
-    id: mono15                   # UI-41: status-line alerts (1 pt over mono14)
+    id: mono15
     size: 15
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
+    bpp: 4
     glyphs: *glyphs
   - file: "gfonts://Roboto Mono"
-    id: mono18                   # UI-24: details card title (2 pt over mono16)
+    id: mono18
     size: 18
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
+    bpp: 4
     glyphs: *glyphs
   - file: "gfonts://Roboto Mono@500"
     id: mono24
     size: 24
-    bpp: 4                       # anti-aliased (ESPHome default is 1: jagged edges)
-    glyphs: " -0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # clock ("--:--" before time sync), AM/PM, OTA panel title
+    bpp: 4
+    glyphs: " -0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ"
   - file: "gfonts://Roboto Mono@500"
-    id: mono72                   # UI-76: the launch countdown's T-minus digits
+    id: mono72
     size: 72
     bpp: 4
     glyphs: "T-+0123456789:"
-  # NET-2b Wi-Fi status page: Roboto Light 34 (name, firmware prompt titles), Roboto 22
   - file:
       type: web
       url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
     id: mdi_icon14
     size: 14
     bpp: 4
-    # trash-can (debris on the map) plus the UI-30 list icons: space-station,
-    # satellite-uplink, satellite-variant, earth, crosshairs-gps, weather-sunny, moon-waning-crescent, orbit (UI-40b planets)
-    glyphs: ["\U000F0A79", "\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0599", "\U000F0F65", "\U000F0018", "\U000F14DE", "\U000F0629", "\U000F04CE", "\U000F0AE2"]  # + rocket-launch (UI-54 list), meteor (UI-63 comets), star, star-four-points (UI-10b)
+    glyphs: ["\U000F0A79", "\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0599", "\U000F0F65", "\U000F0018", "\U000F14DE", "\U000F0629", "\U000F04CE", "\U000F0AE2"]
   - file:
       type: web
       url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
     id: mdi_card20
     size: 20
     bpp: 4
-    # UI-30 details-card icons: space-station, satellite-uplink, satellite-variant,
-    # earth, crosshairs-gps, trash-can; weather-sunny (UI-36 Sun card); aurora (UI-38 notice);
-    # monitor, map-marker, weather-night (UI-16a settings tabs); star-shooting, star-four-points,
-    # weather-sunset-down (UI-33 Sat Trails, Stars, After dusk)
-    # moon-full (UI-48/49 alerts, 4.5.15)
-    glyphs: ["\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0A79", "\U000F0599", "\U000F1BB9", "\U000F0379", "\U000F034E", "\U000F0594", "\U000F1741", "\U000F0AE2", "\U000F059B", "\U000F0F62", "\U000F018C", "\U000F14DE", "\U000F0629", "\U000F00B8", "\U000F0150", "\U000F00DF", "\U000F00E1", "\U000F08F0", "\U000F0F57", "\U000F0F5A", "\U000F1382", "\U000F009E", "\U000F1616", "\U000F0937", "\U000F0CB4", "\U000F17FE", "\U000F15D7", "\U000F09D3", "\U000F051B", "\U000F14C9", "\U000F0026", "\U000F0028"]  # moon-full, compass-outline, rocket-launch, meteor (UI-63), blur-radial (UI-64); settings row icons (UI-16a, 4.5.38): clock-outline, brightness-6, brightness-auto, map-marker-distance; latitude, longitude, compass-rose; sun-wireless, fire-alert, calendar-star, timer-outline (UI-73/74/77/76)
+    glyphs: ["\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0A79", "\U000F0599", "\U000F1BB9", "\U000F0379", "\U000F034E", "\U000F0594", "\U000F1741", "\U000F0AE2", "\U000F059B", "\U000F0F62", "\U000F018C", "\U000F14DE", "\U000F0629", "\U000F00B8", "\U000F0150", "\U000F00DF", "\U000F00E1", "\U000F08F0", "\U000F0F57", "\U000F0F5A", "\U000F1382", "\U000F009E", "\U000F1616", "\U000F0937", "\U000F0CB4", "\U000F17FE", "\U000F15D7", "\U000F09D3", "\U000F051B", "\U000F14C9", "\U000F0026", "\U000F0028"]
   - file:
       type: web
       url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
     id: mdi_card40
     size: 40
     bpp: 4
-    # UI-30 (4.5.5): details-card icons at the Moon picture's size: space-station, satellite-uplink,
-    # satellite-variant, earth, crosshairs-gps, trash-can, weather-sunny, star-four-points
-    glyphs: ["\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0A79", "\U000F0599", "\U000F0AE2", "\U000F1741", "\U000F0629", "\U000F14DE", "\U000F1BB9", "\U000F0F62", "\U000F0CB4", "\U000F17FE", "\U000F15D7", "\U000F09D3", "\U000F0026", "\U000F0028"]  # + star-shooting (UI-47 shower card), meteor (UI-63 comet card), rocket-launch, aurora, moon-full (UI-41d alert cards); sun-wireless, fire-alert, calendar-star (UI-73/74/77 cards); alert, alert-circle (UI-41o data warning and error)
+    glyphs: ["\U000F1383", "\U000F0909", "\U000F0471", "\U000F01E7", "\U000F01A4", "\U000F0A79", "\U000F0599", "\U000F0AE2", "\U000F1741", "\U000F0629", "\U000F14DE", "\U000F1BB9", "\U000F0F62", "\U000F0CB4", "\U000F17FE", "\U000F15D7", "\U000F09D3", "\U000F0026", "\U000F0028"]
   - file: "gfonts://Roboto@300"
     id: setup_title
     size: 34
@@ -483,11 +469,11 @@ font:
     glyphs: *ascii
 
 globals:
-  - id: coord_dms                # UI-16: coordinate entry format (false = decimal, true = DMS)
+  - id: coord_dms
     type: bool
     restore_value: true
     initial_value: "false"
-  - id: cal_cx                   # HW-9: compass calibration (hard-iron centre, soft-iron scale)
+  - id: cal_cx
     type: float
     restore_value: true
     initial_value: "0"
@@ -509,17 +495,17 @@ globals:
     initial_value: "false"
 
 interval:
-  - interval: 60s                # NET-15: the DNS servers held (a DHCP renewal can drop them)
+  - interval: 60s
     then:
       - lambda: sat::dns_check("periodic");
-  - interval: 1h                 # UI-68: hourly firmware check (logged, NET-13a)
+  - interval: 1h
     then:
       - lambda: sat::upd::check_quiet("hourly");
-  - interval: 200ms              # HW-9: compass at 5 Hz
+  - interval: 200ms
     id: interval_1
     then:
       - lambda: |-
-          if (sat::hw::compass_poll(esphome::millis())) {  // a calibration run just ended
+          if (sat::hw::compass_poll(esphome::millis())) {
             auto c = sat::hw::calibrate_finish();
             if (c.valid) {
               id(cal_cx) = c.cx; id(cal_cy) = c.cy; id(cal_sx) = c.sx; id(cal_sy) = c.sy; id(cal_ok) = true;
@@ -527,15 +513,15 @@ interval:
             } else {
               sat::show_notice("Compass calibration failed: turn the display a full circle", 12);
             }
-            sat::hw::cal_screen_result(c.valid);  // HW-9b
+            sat::hw::cal_screen_result(c.valid);
           }
           sat::hw::cal_screen_update(esphome::millis());
-          if (sat::finder_open()) {  // UI-57: the arrow follows the compass at 5 Hz
+          if (sat::finder_open()) {
             const float mag = sat::hw::magnetic_heading(id(compass_reverse).state);
             sat::finder_update(std::isnan(mag) ? NAN
                                : sat::hw::wrap360(mag + sat::declination() + id(compass_offset).state));
           }
-  - interval: 30s                # UI-44: auto brightness follows the Sun
+  - interval: 30s
     id: interval_2
     then:
       - lambda: |-
@@ -546,15 +532,15 @@ interval:
           call.set_brightness(want);
           call.set_transition_length(3000);
           call.perform();
-  - interval: 1s                 # UI-27: debug pages, only while one is showing
+  - interval: 1s
     id: interval_4
     then:
       - lambda: |-
-          if (id(debug_page)->is_showing()) {  // page 1: system, orbital data, last crash
+          if (id(debug_page)->is_showing()) {
             static char b[1800];
             const uint32_t s = esphome::millis() / 1000;
             char up[24];
-            sat::fmt_dur((double) s, up, sizeof(up));  // UI-17a
+            sat::fmt_dur((double) s, up, sizeof(up));
             const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
             int k = snprintf(b, sizeof(b),
                              "SYSTEM\n  IP %s\n  Wi-Fi %s  %d dBm\n  Firmware %s  ESPHome %s\n"
@@ -564,31 +550,31 @@ interval:
                              up,
                              (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                              (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-            char orb[400];  // UI-27: age of the orbital data
+            char orb[400];
             sat::orbital_debug(orb, sizeof(orb), sat::clock_now());
-            char diag[600];  // FAIL-10: reset reason and the last crash
+            char diag[600];
             skydiag::debug_text(diag, sizeof(diag));
             if (k < (int) sizeof(b)) snprintf(b + k, sizeof(b) - k, "%s\n%s", orb, diag);
             lv_label_set_text(id(debug_label), b);
-          } else if (id(about_page)->is_showing()) {  // UI-67
+          } else if (id(about_page)->is_showing()) {
             static char b[200];
             const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
             tracker::about::device_text(b, sizeof(b), App.get_name().c_str(), ip.c_str(), ssid.c_str(),
                                    (int) id(wifi_comp).wifi_rssi(), get_mac_address_pretty().c_str(),
                                    esphome::millis() / 1000.0);
             if (strcmp(lv_label_get_text(id(about_dev)), b) != 0) lv_label_set_text(id(about_dev), b);
-          } else if (id(debug2_page)->is_showing()) {  // page 2: GPS and compass
+          } else if (id(debug2_page)->is_showing()) {
             static char b[1400];
-            sat::hw::debug_text(b, sizeof(b), esphome::millis(), 2);  // the 2 newest NMEA lines
+            sat::hw::debug_text(b, sizeof(b), esphome::millis(), 2);
             lv_label_set_text(id(debug2_label), b);
-            const bool can = sat::hw::compass_present();  // HW-9b: no compass, no button
+            const bool can = sat::hw::compass_present();
             if (can == lv_obj_has_state(id(btn_dbg_cal), LV_STATE_DISABLED)) {
               if (can) lv_obj_remove_state(id(btn_dbg_cal), LV_STATE_DISABLED);
               else lv_obj_add_state(id(btn_dbg_cal), LV_STATE_DISABLED);
               lv_obj_set_style_text_color(id(lbl_btn_dbg_cal), lv_color_hex(can ? 0xEEF2FF : 0x4A5577), 0);
             }
           }
-  - interval: 50ms               # HW-8: drain the GPS UART into the NMEA reader
+  - interval: 50ms
     id: interval_5
     then:
       - lambda: |-
@@ -597,58 +583,53 @@ interval:
           int n = 0;
           while (n++ < 512 && id(gps_uart).available() && id(gps_uart).read_byte(&c))
             sat::hw::nmea_feed(c, now);
-  - interval: 1s                 # HW-8/HW-9: GPS location and compass heading
+  - interval: 1s
     id: interval_6
     then:
       - lambda: |-
-          // ---- GPS
           const auto &m = sat::hw::nmea;
           const bool valid = sat::hw::nmea_fix_ok(esphome::millis());
           sat::hw::gps_update(esphome::millis(), m.chars, valid, m.lat, m.lon, m.alt, m.sats_used < 0 ? 0 : m.sats_used);
-          {  // HW-8 diagnostics: bytes, checksums; steps the baud rate if needed
+          {
             const uint32_t nb = sat::hw::gps_diag_tick(esphome::millis(), m.chars, m.passed, m.failed);
             if (nb) {
               id(gps_uart).set_baud_rate(nb);
               id(gps_uart).load_settings(false);
             }
-            // (the GPS diagnostic line that was logged here every 10 s is gone)
           }
           double lat, lon;
           if (sat::hw::gps_new_position(id(obs_lat).state, id(obs_lon).state, lat, lon)) {
-            id(obs_lat).make_call().set_value(lat).perform();   // saved, so a reboot starts here
+            id(obs_lat).make_call().set_value(lat).perform();
             id(obs_lon).make_call().set_value(lon).perform();
           } else if (sat::hw::gps_locked() && sat::hw::gps.applied) {
-            // undo edits made from HA or the web page while the GPS owns the location
             if (fabs(id(obs_lat).state - sat::hw::gps.applied_lat) > 1e-6) id(obs_lat).publish_state(sat::hw::gps.applied_lat);
             if (fabs(id(obs_lon).state - sat::hw::gps.applied_lon) > 1e-6) id(obs_lon).publish_state(sat::hw::gps.applied_lon);
           }
-          // ---- compass
           const float mag = sat::hw::magnetic_heading(id(compass_reverse).state);
           if (!std::isnan(mag)) {
-            // HW-9a: declination from the location (WMM2025), not a fixed setting
             const float h = sat::hw::wrap360(mag + sat::declination() + id(compass_offset).state);
             const float cur = id(map_heading).state;
             const float diff = (std::isnan(sat::hw::head_pub) || std::isnan(cur)) ? 360.0f : sat::hw::angle_diff(h, cur);
-            if (sat::heading_update_due(diff, esphome::millis() - sat::head_last_ms, lv_display_get_inactive_time(nullptr))) {  // UI-15a
+            if (sat::heading_update_due(diff, esphome::millis() - sat::head_last_ms, lv_display_get_inactive_time(nullptr))) {
               sat::head_last_ms = esphome::millis();
               sat::hw::head_pub = roundf(h) >= 360 ? 0 : roundf(h);
-              id(map_heading).publish_state(sat::hw::head_pub);   // not saved: no flash wear
+              id(map_heading).publish_state(sat::hw::head_pub);
             }
           }
           if (sat::hw::compass_calibrating()) {
             char b[120];
             const int left = (int) ((int32_t) (sat::hw::compass.cal_end_ms - esphome::millis()) / 1000);
             char ls[16];
-            sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));  // UI-17a
+            sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));
             snprintf(b, sizeof(b), "Compass calibration: turn the display slowly\nthrough a full circle (%s)", ls);
             sat::show_notice(b, 3);
           }
-          {  // HW-9a: the settings button shows the run and the result
+          {
             char lb[24], st[24];
             if (sat::hw::compass_calibrating()) {
               const int left = (int) ((int32_t) (sat::hw::compass.cal_end_ms - esphome::millis()) / 1000);
               char ls[16];
-              sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));  // UI-17a
+              sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));
               snprintf(lb, sizeof(lb), "Turn... %s", ls);
               snprintf(st, sizeof(st), "%s", "turn slowly");
             } else {
@@ -658,16 +639,15 @@ interval:
             }
             if (strcmp(lv_label_get_text(id(lbl_cal)), lb) != 0) lv_label_set_text(id(lbl_cal), lb);
             if (strcmp(lv_label_get_text(id(lbl_cal_state)), st) != 0) lv_label_set_text(id(lbl_cal_state), st);
-            const bool can = sat::hw::compass_present();  // HW-9b: no compass, no button
+            const bool can = sat::hw::compass_present();
             if (can == lv_obj_has_state(id(btn_cal), LV_STATE_DISABLED)) {
               if (can) lv_obj_remove_state(id(btn_cal), LV_STATE_DISABLED);
               else lv_obj_add_state(id(btn_cal), LV_STATE_DISABLED);
-              sat::field_enable(id(ta_offset), can);  // HW-9c
+              sat::field_enable(id(ta_offset), can);
               lv_obj_set_style_text_color(id(lbl_cal), lv_color_hex(can ? 0xEEF2FF : 0x4A5577), 0);
             }
           }
           sat::set_locks(sat::hw::gps_locked(), sat::hw::heading_locked());
-          // ---- boot / Wi-Fi status page: say which add-ons are connected
           if (id(wifi_page)->is_showing()) {
             char hw[96], g[48], c[48];
             const auto &gs = sat::hw::gps;
@@ -684,7 +664,6 @@ interval:
             snprintf(hw, sizeof(hw), "%s\n%s", g, c);
             if (strcmp(lv_label_get_text(id(wifi_hw)), hw) != 0) lv_label_set_text(id(wifi_hw), hw);
           }
-          // ---- HA text
           char src[48];
           if (sat::hw::gps_locked())
             snprintf(src, sizeof(src), "GPS (%d satellites)", sat::hw::gps.sats);
@@ -698,14 +677,11 @@ interval:
           else
             snprintf(src, sizeof(src), "Manual");
           if (id(heading_source).state != src) id(heading_source).publish_state(src);
-  - interval: 2s                 # motion tick (MOTION-7), drain, HUD
+  - interval: 2s
     id: interval_7
     then:
       - lambda: sat::tick();
       - lambda: |-
-          // UI-72 (when the Auto Close switch is on, UI-72a): a minute untouched closes whatever is open and goes back to the map: Settings
-          // as Cancel (nothing saved), the other pages, and what is open over the map. Not the
-          // boot / Wi-Fi page, an animation, or an install in progress.
           if (id(auto_close).state && lv_display_get_inactive_time(nullptr) >= 60000 && !sat::rocket::active() && !id(wifi_page)->is_showing()) {
             if (id(settings_page)->is_showing())
               lv_obj_send_event(id(btn_settings_cancel), LV_EVENT_CLICKED, nullptr);
@@ -717,11 +693,6 @@ interval:
             sat::sdfw::idle_close();
           }
       - lambda: |-
-          // NET-2b: Wi-Fi status page (layout modelled on espcontrol's boot screen).
-          // The map is not shown until Wi-Fi connects; after that, 10 s without Wi-Fi
-          // brings the status page back (never over the settings page).
-          // The decision (tracker-common's tracker::boot, shared with f1-tracker): the link, when the
-          // status page comes back, the title and body text.
           static tracker::boot::Tracker bt;
           const auto link = tracker::boot::classify(id(wifi_comp).is_connected(), id(wifi_comp).is_ap_active());
           const bool on_status = id(wifi_page)->is_showing();
@@ -732,9 +703,9 @@ interval:
             id(lvgl_comp)->show_page(id(wifi_page)->index, LV_SCREEN_LOAD_ANIM_FADE_IN, 300);
           if (link != tracker::boot::CONNECTED) {
             char b[128];
-            if (link == tracker::boot::CONNECTING) {  // NET-2c: the network it is trying (saved in flash or built in)
-              const auto sta_entry = id(wifi_comp).get_sta();  // a WiFiAP by value: its SSID is a StringRef into it,
-              const auto ssid = sta_entry.get_ssid();          // so the copy must outlive the use (it dangled, 2026.9)
+            if (link == tracker::boot::CONNECTING) {
+              const auto sta_entry = id(wifi_comp).get_sta();
+              const auto ssid = sta_entry.get_ssid();
               char sta[40];
               snprintf(sta, sizeof(sta), "%.*s", (int) ssid.size(), ssid.c_str());
               tracker::boot::body_for(link, sta[0] ? sta : "${wifi_name}", "", b, sizeof(b));
@@ -751,7 +722,7 @@ interval:
 
 # ------------------------------------------------------------------ Home Assistant (ARCH-9)
 sensor:
-  - platform: template           # PERF-16: frames whose start was put right (the 10-row shift with noise)
+  - platform: template
     id: s_display_resyncs
     name: Display Resyncs
     entity_category: diagnostic
@@ -763,7 +734,7 @@ sensor:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 14
-  - platform: template           # HW-9a: magnetic -> true north, computed (WMM2025) for the location
+  - platform: template
     id: s_magnetic_declination
     name: Magnetic Declination
     web_server:
@@ -775,7 +746,7 @@ sensor:
     accuracy_decimals: 1
     update_interval: 300s
     lambda: return sat::declination();
-  - platform: template           # UI-37: planetary Kp from NOAA SWPC (latest 3-hour value)
+  - platform: template
     internal: true
     id: s_aurora_kp
     name: Aurora Kp
@@ -786,7 +757,7 @@ sensor:
     accuracy_decimals: 1
     update_interval: 300s
     lambda: return sat::kp_now();
-  - platform: template           # UI-55: solar wind at L1 (NOAA SWPC real-time), 15-minute means
+  - platform: template
     internal: true
     id: s_solar_wind_bz
     name: Solar Wind Bz
@@ -812,7 +783,7 @@ sensor:
     accuracy_decimals: 0
     update_interval: 300s
     lambda: return sat::wind_speed();
-  - platform: template           # UI-58: NOAA OVATION nowcast, chance of visible aurora overhead
+  - platform: template
     internal: true
     id: s_aurora_chance
     name: Aurora Chance
@@ -825,7 +796,7 @@ sensor:
     accuracy_decimals: 0
     update_interval: 300s
     lambda: return sat::aurora_chance();
-  - platform: template           # UI-58: the most within ~800 km (seen low in the sky)
+  - platform: template
     internal: true
     id: s_aurora_chance_in_view
     name: Aurora Chance In View
@@ -870,7 +841,7 @@ sensor:
       sorting_group_id: grp_sats
       sorting_weight: 3
     icon: mdi:counter
-    state_class: measurement     # HA shows "18", not "18.0" (it applies the precision to measurements)
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 60s
     lambda: return sat::sat_count();
@@ -882,11 +853,10 @@ sensor:
       sorting_group_id: grp_sats
       sorting_weight: 4
     icon: mdi:counter
-    state_class: measurement     # HA shows "18", not "18.0" (it applies the precision to measurements)
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 90s
     lambda: return sat::starlink_count();
-  # NET-9 diagnostics (entity_category diagnostic: HA's device page, System group on the web)
   - platform: uptime
     id: s_uptime
     name: Uptime
@@ -904,11 +874,11 @@ sensor:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 3
-  - platform: template           # HW-8 (was the gps component's)
+  - platform: template
     id: s_gps_satellites
     name: GPS Satellites
     icon: mdi:satellite-variant
-    state_class: measurement     # keeps HA's long-term statistics (the gps component set it)
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 30s
     entity_category: diagnostic
@@ -948,7 +918,7 @@ sensor:
     id: s_satellites_tracked
     name: Satellites Tracked
     icon: mdi:satellite-variant
-    state_class: measurement     # HA shows "18", not "18.0" (it applies the precision to measurements)
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 300s
     entity_category: diagnostic
@@ -961,7 +931,7 @@ sensor:
     id: s_starlink_tracked
     name: Starlink Tracked
     icon: mdi:satellite-uplink
-    state_class: measurement     # HA shows "18", not "18.0" (it applies the precision to measurements)
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 300s
     entity_category: diagnostic
@@ -977,7 +947,7 @@ sensor:
     accuracy_decimals: 0
     update_interval: 60s
     entity_category: diagnostic
-    lambda: return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024.0f;  // a counter, no heap walk (FAIL-9)
+    lambda: return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024.0f;
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 7
@@ -993,7 +963,7 @@ sensor:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 8
-  - platform: template           # PERF-17: the frame rate of the last launch, undocking or splashdown animation
+  - platform: template
     id: s_anim_fps
     name: Last Animation FPS
     icon: mdi:speedometer
@@ -1001,7 +971,7 @@ sensor:
     accuracy_decimals: 1
     update_interval: 5s
     entity_category: diagnostic
-    lambda: return sat::rocket::last_fps();   // NaN (unknown) until one has played
+    lambda: return sat::rocket::last_fps();
     filters:
       - delta: 0.05
     web_server:
@@ -1009,7 +979,7 @@ sensor:
       sorting_weight: 50
 
 select:
-  - platform: template           # UI-70: the clock's time zone (Auto = Home Assistant's)
+  - platform: template
     id: time_zone
     name: Time Zone
     web_server:
@@ -1018,7 +988,7 @@ select:
     icon: mdi:earth
     optimistic: true
     restore_value: true
-    initial_option: "Alaska"        # the default zone; "Auto (from HA)" takes Home Assistant's
+    initial_option: "Central Europe"
     options:
       - "Auto (from HA)"
       - "Hawaii"
@@ -1044,7 +1014,7 @@ select:
       - lambda: sat::tz::set(i);
 
 number:
-  - platform: template           # UI-39: LEO cone, degrees from overhead (the Starlink layer)
+  - platform: template
     internal: true
     id: leo_cone
     name: LEO Cone
@@ -1062,11 +1032,11 @@ number:
       sorting_weight: 0
     on_value:
       - lambda: sat::set_starlink_radius((int) x);
-  - id: !extend backlight_pct    # HW-6: the board package's 1-100 % Backlight number
+  - id: !extend backlight_pct
     web_server:
       sorting_group_id: grp_display
       sorting_weight: 1
-  - platform: template           # UI-15: rotate the map from Home Assistant
+  - platform: template
     id: map_heading
     name: Map Heading
     web_server:
@@ -1083,14 +1053,13 @@ number:
     initial_value: ${map_heading}
     on_value:
       - lambda: |-
-          if (!sat::hw::head_edit_allowed(x)) {  // HW-9: the compass owns the heading
+          if (!sat::hw::head_edit_allowed(x)) {
             ESP_LOGW("sky_hw", "Map Heading is set by the compass; change ignored");
             id(map_heading).publish_state(sat::hw::head_pub);
             return;
           }
           sat::set_heading(x);
-
-  - platform: template           # UI-16: observer, editable here or on the settings page
+  - platform: template
     id: obs_lat
     name: Observer Latitude
     web_server:
@@ -1109,7 +1078,7 @@ number:
       - lambda: |-
           if (sat::hw::gps_locked() && sat::hw::gps.applied && fabs(x - sat::hw::gps.applied_lat) > 1e-6) {
             ESP_LOGW("sky_hw", "Observer Latitude is set by the GPS; change ignored");
-            return;  // HW-8: put back by the 1 s interval
+            return;
           }
           sat::set_observer(id(obs_lat).state, id(obs_lon).state);
   - platform: template
@@ -1134,8 +1103,7 @@ number:
             return;
           }
           sat::set_observer(id(obs_lat).state, id(obs_lon).state);
-
-  - platform: template           # HW-9: added to the compass reading (mounting angle)
+  - platform: template
     id: compass_offset
     name: Compass Offset
     web_server:
@@ -1153,7 +1121,7 @@ number:
     initial_value: 0
 
 switch:
-  - platform: template           # HW-9: map turns the wrong way when the display is turned
+  - platform: template
     id: compass_reverse
     name: Compass Reverse
     web_server:
@@ -1163,7 +1131,7 @@ switch:
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
-  - platform: template           # UI-17
+  - platform: template
     id: clock_24h
     name: 24-hour Clock
     web_server:
@@ -1171,12 +1139,12 @@ switch:
       sorting_weight: 2
     icon: mdi:clock-digital
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF   # default = Dan's setting (2026-09-25)
+    restore_mode: RESTORE_DEFAULT_ON
     on_turn_on:
       - lambda: sat::set_24h(true);
     on_turn_off:
       - lambda: sat::set_24h(false);
-  - platform: template           # UI-29: heights, ranges and speeds in miles
+  - platform: template
     id: use_miles
     name: Distances in Miles
     web_server:
@@ -1184,14 +1152,14 @@ switch:
       sorting_weight: 3
     icon: mdi:ruler
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON   # default = Dan's setting (2026-09-25)
+    restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - lambda: sat::set_miles(true);
     on_turn_off:
       - lambda: sat::set_miles(false);
-  - platform: template           # UI-22: off = no markers, no downloads or maths for the layer
+  - platform: template
     internal: true
-    id: show_satellites          # the LEO switch (Starlink is part of LEO)
+    id: show_satellites
     name: Show LEO
     web_server:
       sorting_group_id: grp_sats
@@ -1203,7 +1171,7 @@ switch:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
     on_turn_off:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
-  - platform: template           # UI-22
+  - platform: template
     internal: true
     id: show_starlink
     name: Show Starlink
@@ -1217,7 +1185,7 @@ switch:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
     on_turn_off:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
-  - platform: template           # MEO (includes HEO): GNSS lists downloaded only while on
+  - platform: template
     internal: true
     id: show_meo
     name: Show MEO
@@ -1226,12 +1194,12 @@ switch:
       sorting_weight: 3
     icon: mdi:satellite
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF   # default = Dan's setting (2026-09-25)
+    restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
     on_turn_off:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
-  - platform: template           # GEO: dim dots, geo list downloaded only while on
+  - platform: template
     internal: true
     id: show_geo
     name: Show GEO
@@ -1245,7 +1213,7 @@ switch:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
     on_turn_off:
       - lambda: sat::set_layers(id(show_satellites).state, id(show_starlink).state, id(show_meo).state, id(show_geo).state);
-  - platform: template           # UI-35: rocket bodies and debris (trash icons)
+  - platform: template
     internal: true
     id: show_debris
     name: Show Orbital Debris
@@ -1254,12 +1222,12 @@ switch:
       sorting_weight: 5
     icon: mdi:trash-can-outline
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF   # default = Dan's setting (2026-09-25)
+    restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - lambda: sat::set_debris(true);
     on_turn_off:
       - lambda: sat::set_debris(false);
-  - platform: template           # UI-40: planets on the map, their alerts and alignments
+  - platform: template
     id: show_planets
     name: Show Planets
     web_server:
@@ -1272,7 +1240,7 @@ switch:
       - lambda: sat::set_planets(true);
     on_turn_off:
       - lambda: sat::set_planets(false);
-  - platform: template           # UI-64: the Milky Way under the stars
+  - platform: template
     id: show_milky_way
     name: Show Milky Way
     web_server:
@@ -1285,7 +1253,7 @@ switch:
       - lambda: sat::set_milky_way(true);
     on_turn_off:
       - lambda: sat::set_milky_way(false);
-  - platform: template           # UI-63: bright comets on the map, their cards and alerts
+  - platform: template
     id: show_comets
     name: Show Comets
     web_server:
@@ -1298,7 +1266,7 @@ switch:
       - lambda: sat::set_comets(true);
     on_turn_off:
       - lambda: sat::set_comets(false);
-  - platform: template           # UI-41a: aurora notice and glow on or off
+  - platform: template
     id: aurora_alerts
     name: Aurora Alerts
     web_server:
@@ -1311,7 +1279,7 @@ switch:
       - lambda: sat::set_alerts(true, id(planet_alerts).state);
     on_turn_off:
       - lambda: sat::set_alerts(false, id(planet_alerts).state);
-  - platform: template           # UI-41a: planet-visible and alignment alerts on or off
+  - platform: template
     id: planet_alerts
     name: Planet Alerts
     web_server:
@@ -1324,8 +1292,8 @@ switch:
       - lambda: sat::set_alerts(id(aurora_alerts).state, true);
     on_turn_off:
       - lambda: sat::set_alerts(id(aurora_alerts).state, false);
-  - platform: template           # UI-47..51 (and UI-41b): meteor showers, full Moons, Moon near a
-    id: sky_alerts               # planet or star, eclipses, solstices and equinoxes
+  - platform: template
+    id: sky_alerts
     name: Sky Event Alerts
     web_server:
       sorting_group_id: grp_alerts
@@ -1337,7 +1305,7 @@ switch:
       - lambda: sat::set_sky_alerts(true);
     on_turn_off:
       - lambda: sat::set_sky_alerts(false);
-  - platform: template           # UI-52b: ISS and Tiangong on the map
+  - platform: template
     internal: true
     id: show_stations
     name: Show Space Stations
@@ -1351,7 +1319,7 @@ switch:
       - lambda: sat::set_stations(true);
     on_turn_off:
       - lambda: sat::set_stations(false);
-  - platform: template           # UI-41e: ISS and Tiangong pass alerts
+  - platform: template
     id: station_alerts
     name: Space Station Alerts
     web_server:
@@ -1364,7 +1332,7 @@ switch:
       - lambda: sat::set_alert_kinds(true, id(launch_alerts).state, id(event_alerts).state);
     on_turn_off:
       - lambda: sat::set_alert_kinds(false, id(launch_alerts).state, id(event_alerts).state);
-  - platform: template           # UI-41f: full Moon, Moon near a planet or star, lunar eclipses
+  - platform: template
     id: lunar_alerts
     name: Lunar Alerts
     web_server:
@@ -1377,7 +1345,7 @@ switch:
       - lambda: sat::set_lunar_alerts(true);
     on_turn_off:
       - lambda: sat::set_lunar_alerts(false);
-  - platform: template           # UI-41k: solar eclipses, solstices and equinoxes
+  - platform: template
     id: solar_alerts
     name: Solar Alerts
     web_server:
@@ -1390,7 +1358,7 @@ switch:
       - lambda: sat::set_solar_alerts(true);
     on_turn_off:
       - lambda: sat::set_solar_alerts(false);
-  - platform: template           # UI-73: NOAA storm watches, storms, flares, radiation
+  - platform: template
     id: swx_alerts
     name: Space Weather Alerts
     web_server:
@@ -1403,7 +1371,7 @@ switch:
       - lambda: sat::set_swx_alerts(true);
     on_turn_off:
       - lambda: sat::set_swx_alerts(false);
-  - platform: template           # UI-74: rocket stages and satellites coming down
+  - platform: template
     id: reentry_alerts
     name: Re-entry Alerts
     web_server:
@@ -1416,7 +1384,7 @@ switch:
       - lambda: sat::set_reentry_alerts(true);
     on_turn_off:
       - lambda: sat::set_reentry_alerts(false);
-  - platform: template           # UI-77: a space-history event for the date
+  - platform: template
     id: history_alerts
     name: On This Day
     web_server:
@@ -1429,7 +1397,7 @@ switch:
       - lambda: sat::set_history_alerts(true);
     on_turn_off:
       - lambda: sat::set_history_alerts(false);
-  - platform: template           # UI-76: full screen from T-10 min
+  - platform: template
     id: launch_countdown
     name: Launch Countdown
     web_server:
@@ -1442,7 +1410,7 @@ switch:
       - lambda: sat::rocket::set_countdown(true);
     on_turn_off:
       - lambda: sat::rocket::set_countdown(false);
-  - platform: template           # UI-41g: a comet bright enough to see
+  - platform: template
     id: comet_alerts
     name: Comet Alerts
     web_server:
@@ -1455,7 +1423,7 @@ switch:
       - lambda: sat::set_comet_alerts(true);
     on_turn_off:
       - lambda: sat::set_comet_alerts(false);
-  - platform: template           # UI-41h: capsules splashing down
+  - platform: template
     id: splash_alerts
     name: Splashdown Alerts
     web_server:
@@ -1468,7 +1436,7 @@ switch:
       - lambda: sat::set_splash_alerts(true);
     on_turn_off:
       - lambda: sat::set_splash_alerts(false);
-  - platform: template           # UI-54: launch alerts
+  - platform: template
     id: launch_alerts
     name: Launch Alerts
     web_server:
@@ -1481,7 +1449,7 @@ switch:
       - lambda: sat::set_alert_kinds(id(station_alerts).state, true, id(event_alerts).state);
     on_turn_off:
       - lambda: sat::set_alert_kinds(id(station_alerts).state, false, id(event_alerts).state);
-  - platform: template           # UI-54c: docking, undocking and EVA alerts
+  - platform: template
     id: event_alerts
     name: Docking Alerts
     web_server:
@@ -1494,7 +1462,7 @@ switch:
       - lambda: sat::set_alert_kinds(id(station_alerts).state, id(launch_alerts).state, true);
     on_turn_off:
       - lambda: sat::set_alert_kinds(id(station_alerts).state, id(launch_alerts).state, false);
-  - platform: template           # UI-45: red display after dusk
+  - platform: template
     id: night_mode
     name: Night Mode
     web_server:
@@ -1507,7 +1475,7 @@ switch:
       - lambda: sat::set_night(true);
     on_turn_off:
       - lambda: sat::set_night(false);
-  - platform: template           # UI-72a: close what is open after a minute untouched
+  - platform: template
     id: auto_close
     name: Auto Close
     web_server:
@@ -1516,7 +1484,7 @@ switch:
     icon: mdi:timer-outline
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
-  - platform: template           # UI-69: rocket across the screen at a launch's T-0
+  - platform: template
     id: launch_anim
     name: Launch Animation
     web_server:
@@ -1529,7 +1497,7 @@ switch:
       - lambda: sat::rocket::set_enabled(true);
     on_turn_off:
       - lambda: sat::rocket::set_enabled(false);
-  - platform: template           # EASTER EGG, web UI only: never on screen, never in docs outside requirements.md. UI-85: a mimic octopus visits the map now and then
+  - platform: template
     id: octopus_visits
     name: Critter Visits
     web_server:
@@ -1542,7 +1510,7 @@ switch:
       - lambda: sat::octo::set_enabled(true);
     on_turn_off:
       - lambda: sat::octo::set_enabled(false);
-  - platform: template           # UI-21
+  - platform: template
     id: show_stars
     name: Show Stars & Constellations
     web_server:
@@ -1555,7 +1523,7 @@ switch:
       - lambda: sat::set_stars(true, id(stars_after_dusk).state);
     on_turn_off:
       - lambda: sat::set_stars(false, id(stars_after_dusk).state);
-  - platform: template           # UI-26: fading trails behind satellites and the ISS
+  - platform: template
     id: show_trails
     name: Show Motion Trails
     web_server:
@@ -1568,7 +1536,7 @@ switch:
       - lambda: sat::set_trails(true);
     on_turn_off:
       - lambda: sat::set_trails(false);
-  - platform: template           # UI-21: only once the Sun is 6° below the horizon
+  - platform: template
     id: stars_after_dusk
     name: Stars Only After Dusk
     web_server:
@@ -1576,14 +1544,14 @@ switch:
       sorting_weight: 5
     icon: mdi:weather-night
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF   # default = Dan's setting (2026-09-25)
+    restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - lambda: sat::set_stars(id(show_stars).state, true);
     on_turn_off:
       - lambda: sat::set_stars(id(show_stars).state, false);
 
 button:
-  - platform: template           # HW-9
+  - platform: template
     id: btn_calibrate_compass
     name: Calibrate Compass
     web_server:
@@ -1597,8 +1565,8 @@ button:
             sat::show_notice("No compass detected", 8);
             return;
           }
-          sat::hw::cal_screen_open(esphome::millis());  // HW-9b: the same guide on the display
-  - platform: template           # UI-69: show the launch animation now
+          sat::hw::cal_screen_open(esphome::millis());
+  - platform: template
     id: btn_play_launch
     name: Play Launch Animation
     web_server:
@@ -1607,7 +1575,7 @@ button:
     icon: mdi:rocket-launch
     on_press:
       - lambda: sat::rocket::play_now();
-  - platform: template           # UI-69f: show the undocking animation now
+  - platform: template
     id: btn_play_undock
     name: Play Undocking Animation
     web_server:
@@ -1616,7 +1584,7 @@ button:
     icon: mdi:space-station
     on_press:
       - lambda: sat::rocket::play_undock_now();
-  - platform: template           # UI-69p: show the docking animation now
+  - platform: template
     id: btn_play_dock
     name: Play Docking Animation
     web_server:
@@ -1625,7 +1593,7 @@ button:
     icon: mdi:space-station
     on_press:
       - lambda: sat::rocket::play_dock_now();
-  - platform: template           # UI-69m: shows the splashdown animation now
+  - platform: template
     id: btn_play_splash
     name: Play Splashdown Animation
     web_server:
@@ -1634,7 +1602,7 @@ button:
     icon: mdi:parachute
     on_press:
       - lambda: sat::rocket::play_splash_now();
-  - platform: template           # UI-93: the Starship catch, now (the web page only: no API, no Home Assistant)
+  - platform: template
     id: btn_play_catch
     name: Play Starship Catch Animation
     internal: true
@@ -1644,7 +1612,7 @@ button:
     icon: mdi:rocket
     on_press:
       - lambda: sat::rocket::play_catch_now();
-  - platform: template           # EASTER EGG, web UI only (see Octopus Visits). UI-83: the About logo's dinosaur, from the web UI and HA too
+  - platform: template
     id: btn_play_dino
     name: Play Dinosaur Animation
     web_server:
@@ -1653,7 +1621,7 @@ button:
     icon: mdi:dinosaur-pixel
     on_press:
       - lambda: sat::octo::play_dino();
-  - platform: template           # UI-85: the octopus, now
+  - platform: template
     id: btn_play_octopus
     name: Play Octopus Animation
     web_server:
@@ -1662,7 +1630,7 @@ button:
     icon: mdi:jellyfish
     on_press:
       - lambda: sat::octo::play_now();
-  - platform: template           # UI-87: the solar eclipse view, replayed (the web page only: no API, no Home Assistant)
+  - platform: template
     id: btn_play_solar_eclipse
     name: Play Solar Eclipse Animation
     internal: true
@@ -1672,7 +1640,7 @@ button:
     icon: mdi:weather-sunny-alert
     on_press:
       - lambda: sat::eclipse::open(1, true);
-  - platform: template           # UI-87: the lunar eclipse view, replayed (the web page only)
+  - platform: template
     id: btn_play_lunar_eclipse
     name: Play Lunar Eclipse Animation
     internal: true
@@ -1682,7 +1650,7 @@ button:
     icon: mdi:moon-waning-crescent
     on_press:
       - lambda: sat::eclipse::open(2, true);
-  - platform: template           # EASTER EGG, web UI only (see Octopus Visits). UI-92: Audrey, a man-eating plant that grabs satellites and stars with its tongue
+  - platform: template
     id: btn_play_audrey
     name: Play Audrey Animation
     web_server:
@@ -1691,7 +1659,7 @@ button:
     icon: mdi:flower
     on_press:
       - lambda: sat::octo::play_critter(4);
-  - platform: template           # EASTER EGG, web UI only (see Octopus Visits). UI-90: a UFO that beams something up
+  - platform: template
     id: btn_play_ufo
     name: Play UFO Animation
     web_server:
@@ -1700,7 +1668,7 @@ button:
     icon: mdi:ufo
     on_press:
       - lambda: sat::octo::play_critter(1);
-  - platform: template           # EASTER EGG, web UI only (see Octopus Visits). UI-91: an axolotl that eats satellites and stars
+  - platform: template
     id: btn_play_axolotl
     name: Play Axolotl Animation
     web_server:
@@ -1709,7 +1677,7 @@ button:
     icon: mdi:fish
     on_press:
       - lambda: sat::octo::play_critter(3);
-  - platform: template           # EASTER EGG, web UI only (see Octopus Visits). UI-90: a cat riding a comet
+  - platform: template
     id: btn_play_cat
     name: Play Cat Animation
     web_server:
@@ -1718,7 +1686,7 @@ button:
     icon: mdi:cat
     on_press:
       - lambda: sat::octo::play_critter(2);
-  - platform: template           # UI-68b: the Settings Upgrade Check, from the web UI and HA
+  - platform: template
     id: btn_upgrade_check
     name: Upgrade Check
     web_server:
@@ -1727,8 +1695,8 @@ button:
     icon: mdi:cloud-refresh
     entity_category: config
     on_press:
-      - lambda: sat::upd::check_quiet("button");  # quiet: the Firmware row and the gear-side icon show the result
-  - platform: restart            # diagnostic reboot, in HA and the web UI
+      - lambda: sat::upd::check_quiet("button");
+  - platform: restart
     id: btn_reboot
     name: Reboot
     web_server:
@@ -1745,11 +1713,11 @@ binary_sensor:
     web_server:
       sorting_group_id: grp_iss
       sorting_weight: 3
-    icon: mdi:space-station      # ESPHome sends one icon; per-state icons are set in HA
+    icon: mdi:space-station
     lambda: return sat::iss_up();
 
 text_sensor:
-  - platform: template           # HW-8
+  - platform: template
     id: location_source
     name: Location Source
     icon: mdi:crosshairs-gps
@@ -1757,7 +1725,7 @@ text_sensor:
     web_server:
       sorting_group_id: grp_location
       sorting_weight: 8
-  - platform: template           # HW-9
+  - platform: template
     id: heading_source
     name: Heading Source
     icon: mdi:compass
@@ -1775,7 +1743,7 @@ text_sensor:
     icon: mdi:calendar-clock
     update_interval: 60s
     lambda: return sat::next_pass_text();
-  - platform: template           # UI-54: Launch Library 2
+  - platform: template
     internal: true
     id: ts_next_launch
     name: Next Launch
@@ -1785,7 +1753,7 @@ text_sensor:
     icon: mdi:rocket-launch
     update_interval: 300s
     lambda: return sat::next_launch_text();
-  - platform: template           # UI-25: the same message as the screen's status line
+  - platform: template
     id: ts_data_status
     name: Data Status
     icon: mdi:information-outline
@@ -1795,14 +1763,13 @@ text_sensor:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 9
-  - platform: template           # FAIL-10: the last crash (reason / PC), kept until the next one
+  - platform: template
     id: ts_last_crash
     name: Last Crash
     entity_category: diagnostic
     icon: mdi:alert-octagon-outline
     update_interval: 60s
     lambda: |-
-      // FAIL-10a: "4.6.29, Oct 8 07:58: Abort / ..."; the record is stamped once the clock is set
       skydiag::stamp(sat::clock_now(), esphome::millis() / 1000.0);
       char w[32] = "";
       if (const int64_t t = skydiag::when(); t > 0) {
@@ -1815,7 +1782,7 @@ text_sensor:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 13
-  - platform: template   # "ESPHome 2026.9.0 · Sky Tracker 4.3.5" (replaces the hash/timestamp string)
+  - platform: template
     id: ts_firmware_version
     name: Firmware Version
     icon: mdi:chip
@@ -1828,7 +1795,7 @@ text_sensor:
   - platform: wifi_info
     id: ts_wifi_info
     ip_address:
-      id: ip_addr                # UI-27: also on the debug page
+      id: ip_addr
       name: IP Address
       icon: mdi:ip-network
       entity_category: diagnostic
@@ -1836,7 +1803,7 @@ text_sensor:
         sorting_group_id: grp_system
         sorting_weight: 11
     ssid:
-      id: wifi_ssid_info         # UI-27: debug page 1
+      id: wifi_ssid_info
       name: Wi-Fi Network
       icon: mdi:access-point-network
       entity_category: diagnostic
@@ -1850,18 +1817,14 @@ lvgl:
   displays: main_display
   touchscreens:
     - touchscreen_id: touch
-      long_press_time: 1000ms    # UI-27: hold the gear 1 s for the debug page
-  # PERF-4: 12.5% (57.6 KB) asks for internal RAM first (falls back to PSRAM; the
-  # 20 s boot diagnostic logs which). LVGL then blends in SRAM and only the finished
-  # pixels cross to the PSRAM framebuffer, which leaves the PSRAM bus to the panel's
-  # bounce-buffer refills (their starvation is the vsync shift / garbage lines).
+      long_press_time: 1000ms
   buffer_size: 12.5%
   log_level: WARN
   bg_color: 0x000000
   text_color: 0xC9D3F2
   text_font: mono16
   pages:
-    - id: wifi_page              # NET-2b: first page, so it is what boots; skipped by page flips
+    - id: wifi_page
       skip: true
       bg_color: 0x000000
       bg_opa: COVER
@@ -1883,7 +1846,7 @@ lvgl:
               flex_align_track: CENTER
               pad_row: 6
             widgets:
-              - obj:                     # UI-65: the logo, 200 px (sat::logo_show at boot)
+              - obj:
                   id: boot_logo
                   width: 200
                   height: 200
@@ -1902,39 +1865,39 @@ lvgl:
                   pad_bottom: 8
               - label:
                   id: wifi_title
-                  text: "Loading"            # BOOT-2: until start-up ends; then the Wi-Fi status
+                  text: "Loading"
                   text_font: setup_body
                   text_color: 0xFFFFFF
                   width: 380
                   text_align: CENTER
               - label:
                   id: wifi_body
-                  text: ""                # NET-2c: the SSID being tried, set by the status lambda
+                  text: ""
                   text_font: setup_body
                   text_color: 0xB0B0B0
                   width: 380
                   text_align: CENTER
                   pad_bottom: 18
-              - label:               # HW-8/HW-9: which add-on sensors were found
+              - label:
                   id: wifi_hw
                   text: "GPS: checking...\nCompass: checking..."
                   text_font: mono16
                   text_color: 0x7E8BB3
                   width: 380
                   text_align: CENTER
-        - label:                     # NET-2b: firmware version, lower right (as on settings)
+        - label:
             align: BOTTOM_RIGHT
             x: -10
             y: -8
             text: "v${fw_version}"
             text_font: mono12
             text_color: 0x5A6687
-    - id: sky_page               # UI-1
+    - id: sky_page
       bg_color: 0x000000
       bg_opa: COVER
       scrollable: false
-      on_click:                  # UI-2: tap anywhere except the gear flips pages
-        - if:                    # UI-24: with the details card up, a tap only closes it
+      on_click:
+        - if:
             condition:
               lambda: return sat::card_open();
             then:
@@ -1950,17 +1913,17 @@ lvgl:
             text: "Sky Tracker"
             text_font: mono16
             text_color: 0xFF8A1F
-        - label:                 # UI-23: observer position, between the title and the clock
+        - label:
             id: hdr_coords
             align: TOP_MID
-            y: 4                 # same line as the title
+            y: 4
             text: ""
             text_font: mono16
             text_color: 0x7E8BB3
-        - label:                 # UI-25 data status / errors (width and wrap set in sat::setup)
+        - label:
             id: hdr_status
             x: 10
-            y: 27                # UI-38: 3 px clear of the title (the aurora icon sits above the text)
+            y: 27
             text: ""
             text_font: mono12
             text_color: 0x7E8BB3
@@ -1977,24 +1940,24 @@ lvgl:
             id: hdr_clock
             align: TOP_RIGHT
             x: -10
-            y: 1                 # digit tops (8 px into a mono24 line) level with the title's capitals (5 px into mono16 at y 4)
+            y: 1
             text: "--:--"
             text_font: mono24
             text_color: 0xC9D3F2
-        - obj:                   # the sky disc; SKY_BG in sat_tracker.h must match (UI-11)
+        - obj:
             id: sky_box
             x: 56
-            y: 62                # UI-41i: 4 px lower, room for two alert lines (was 58)
+            y: 62
             width: 368
             height: 368
             radius: 184
-            bg_color: 0x0B1220   # UI-11: keep in step with SKY_BG (sat_tracker.h)
+            bg_color: 0x0B1220
             bg_opa: COVER
             border_width: 0
             pad_all: 0
             scrollable: false
-            clickable: false     # taps fall through to the page
-        - label:                 # UI-9 footer
+            clickable: false
+        - label:
             id: foot_iss
             x: 10
             y: 432
@@ -2007,7 +1970,6 @@ lvgl:
             text: ""
             text_font: mono16
             text_color: 0xFFD54A
-        # UI-20: Sun bottom-left, Moon bottom-right, both outside the sky disc
         - label:
             id: alm_sun
             x: 10
@@ -2015,7 +1977,7 @@ lvgl:
             text: ""
             text_font: mono12
             text_color: 0xFFD54A
-        - canvas:                # Moon phase picture, drawn by sat::draw_moon_icon
+        - canvas:
             id: moon_img
             align: TOP_RIGHT
             x: -10
@@ -2041,7 +2003,7 @@ lvgl:
             text_font: mono12
             text_color: 0x7E8BB3
             text_align: RIGHT
-        - button:                # UI-16: settings gear, lower right
+        - button:
             id: gear_btn
             align: BOTTOM_RIGHT
             x: -2
@@ -2054,20 +2016,20 @@ lvgl:
             widgets:
               - label:
                   align: CENTER
-                  text: "\uF013"   # LV_SYMBOL_SETTINGS
+                  text: "\uF013"
                   text_font: montserrat_28
                   text_color: 0xB8BEC9
-            on_short_click:          # UI-16 (short, so a long press doesn't also open it)
-              - if:                  # UI-24: with the details card up, a tap only closes it
+            on_short_click:
+              - if:
                   condition:
                     lambda: return sat::card_open();
                   then:
                     - lambda: sat::deselect();
                   else:
                     - lvgl.page.show: settings_page
-            on_long_press:           # UI-27: hold the gear for the debug page
+            on_long_press:
               - lvgl.page.show: debug_page
-        - button:                # UI-68a: a newer firmware is waiting; tap for the prompt
+        - button:
             id: upd_btn
             align: BOTTOM_RIGHT
             x: -50
@@ -2081,12 +2043,12 @@ lvgl:
             widgets:
               - label:
                   align: CENTER
-                  text: "\uF019"   # LV_SYMBOL_DOWNLOAD
+                  text: "\uF019"
                   text_font: montserrat_28
                   text_color: 0xFFB547
             on_short_click:
               - lambda: sat::upd::offer_now();
-    - id: debug_page             # UI-27 page 1: system, orbital data, last crash (4.5.18). Close sits top right on both pages; < Prev bottom left, Next > bottom right
+    - id: debug_page
       skip: true
       bg_color: 0x000000
       bg_opa: COVER
@@ -2094,7 +2056,7 @@ lvgl:
       widgets:
         - label:
             x: 8
-            y: 12                  # UI-27: the same size as the SKY TRACKER title
+            y: 12
             text: "Debug  1 of 2: System"
             text_font: mono16
             text_color: 0xFF8A1F
@@ -2134,1817 +2096,4 @@ lvgl:
             shadow_width: 0
             widgets:
               - label:
-                  id: lbl_btn_dbg_next
-                  align: CENTER
-                  text: "Next >"
-                  text_font: mono16
-            on_click:
-              - lvgl.page.show: debug2_page
-    - id: debug2_page            # UI-27 page 2: GPS and compass, with compass calibration
-      skip: true
-      bg_color: 0x000000
-      bg_opa: COVER
-      scrollable: false
-      widgets:
-        - label:
-            x: 8
-            y: 12                  # UI-27: the same size as the SKY TRACKER title
-            text: "Debug  2 of 2: GPS & compass"
-            text_font: mono16
-            text_color: 0xFF8A1F
-        - label:
-            id: debug2_label
-            x: 8
-            y: 48
-            width: 464
-            height: 368
-            text: "..."
-            text_font: mono16
-            text_color: 0xDCE4F8
-            long_mode: WRAP
-        - button:
-            id: btn_dbg_prev
-            x: 8
-            y: 424
-            width: 110
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  id: lbl_btn_dbg_prev
-                  align: CENTER
-                  text: "< Prev"
-                  text_font: mono16
-            on_click:
-              - lvgl.page.show: debug_page
-        - button:
-            id: btn_dbg_cal
-            x: 132
-            y: 424
-            width: 216
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            disabled:
-              bg_color: 0x121A33
-            widgets:
-              - label:
-                  id: lbl_btn_dbg_cal
-                  align: CENTER
-                  text: "Calibrate compass"
-                  text_font: mono16
-            on_click:
-              - lambda: sat::hw::cal_screen_open(esphome::millis());  # HW-9b, only with a compass
-        - button:
-            id: btn_dbg_close2
-            x: 376
-            y: 10
-            width: 96
-            height: 36
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  id: lbl_btn_dbg_close2
-                  align: CENTER
-                  text: "Close"
-                  text_font: mono16
-            on_click:
-              - lvgl.page.show: sky_page
-    - id: list_page              # UI-2 / UI-10
-      bg_color: 0x000000
-      bg_opa: COVER
-      scrollable: false            # UI-10c: the page stays; the list scrolls in its own box under the title row
-      on_load:
-        - lambda: |-
-            sat::list_refresh();   // current when opened (the stars and planets were not up when it was built)
-            lv_obj_scroll_to_y(id(list_box), 0, LV_ANIM_OFF);
-      on_click:                  # UI-10: a tap on a row opens its card on the map, elsewhere the page flips
-        - if:
-            condition:
-              lambda: return sat::list_tap();
-            then:
-              - lvgl.page.show: sky_page
-              - lambda: sat::list_open();
-            else:
-              - lvgl.page.next:
-                  animation: FADE_IN
-                  time: 200ms
-      widgets:
-        - label:                 # UI-10c: the title row, as the other pages (Close top right)
-            x: 8
-            y: 12
-            text: "List"
-            text_font: mono16
-            text_color: 0xFF8A1F
-        - button:
-            id: btn_list_close
-            x: 376
-            y: 10
-            width: 96
-            height: 36
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "Close"
-                  text_font: mono16
-            on_click:
-              - lvgl.page.show: sky_page
-        - obj:                   # UI-10c: the list scrolls in this box, which starts under the title row
-            id: list_box
-            x: 0
-            y: 44
-            width: 480
-            height: 436
-            bg_opa: TRANSP
-            border_width: 0
-            pad_all: 0
-            pad_bottom: 8
-            scroll_dir: VER        # UI-10: every object gets a row; drag to scroll (a tap still flips)
-            scrollbar_mode: AUTO
-            event_bubble: true     # its taps reach the page's on_click
-            widgets:
-              - table:             # UI-10: columns and row colours set in sat::list_build / draw_list
-                  id: list_table
-                  x: 10
-                  y: 0
-                  bg_opa: TRANSP
-                  border_width: 0
-                  pad_all: 0
-                  clickable: false
-                  items:
-                    text_font: mono14      # UI-10e: +2 pt over mono12; columns re-fitted in sat::list_build
-                    text_color: 0xC9D3F2
-                    bg_opa: TRANSP
-                    pad_top: 5
-                    pad_bottom: 5
-                    pad_left: 4
-                    pad_right: 4
-                    border_width: 1
-                    border_side: TOP       # UI-10d: not BOTTOM: LVGL draws that line 1 px below the cell, outside what a changed cell redraws
-                    border_color: 0x22305A
-                  column_count: 5
-                  rows:
-                    - ["NAME", "CTRY", "DIR", "EL", "HEIGHT"]
-    - id: about_page             # UI-67: from Settings > About; Close returns to Settings
-      skip: true
-      bg_color: 0x000000
-      bg_opa: COVER
-      scrollable: false
-      widgets:
-        - label:
-            x: 8
-            y: 12
-            text: "About"
-            text_font: mono16
-            text_color: 0xFF8A1F
-        - button:
-            id: btn_about_close
-            x: 376
-            y: 10
-            width: 96
-            height: 36
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "Close"
-                  text_font: mono16
-            on_click:
-              - lvgl.page.show: settings_page
-        - obj:                         # UI-65: the logo (sat::logo_show at boot)
-            id: about_logo
-            x: 12
-            y: 50
-            width: 112
-            height: 112
-            bg_opa: TRANSP
-            border_width: 0
-            pad_all: 0
-            scrollable: false
-            on_click:                  # UI-83: a dinosaur walks across the page
-              - lambda: sat::dino::walk(esphome::millis() * 2654435761u + 12345u);
-        - label:
-            x: 138
-            y: 56
-            text: "Sky Tracker"
-            text_font: setup_title
-            text_color: 0xFFFFFF
-        - label:
-            x: 140
-            y: 104
-            text: "Version ${fw_version}"
-            text_font: mono16
-            text_color: 0xDCE4F8
-        - label:
-            x: 140
-            y: 128
-            text: "by Dan Morphis"
-            text_font: mono14
-            text_color: 0xC9D3F2
-        - label:
-            id: about_built
-            x: 140
-            y: 150
-            text: ""
-            text_font: mono12
-            text_color: 0x7E8BB3
-        - label:
-            x: 8
-            y: 178
-            text: "This device"
-            text_font: mono12
-            text_color: 0xFF8A1F
-        - label:
-            id: about_dev
-            x: 8
-            y: 198
-            width: 464
-            text: ""
-            text_font: mono14
-            text_color: 0xDCE4F8
-            long_mode: WRAP
-        - label:
-            x: 8
-            y: 288
-            text: "Data from"
-            text_font: mono12
-            text_color: 0xFF8A1F
-        - label:
-            x: 8
-            y: 308
-            width: 464
-            text: "Orbits: CelesTrak\nSpace weather, aurora: NOAA SWPC\nSun, Earth: NOAA GOES-19 / GOES-18\nMoon: NASA SVS   Comets: NASA JPL\nLaunches: The Space Devs, RocketLaunch.Live\nPlanet photos: NASA, via Wikimedia"
-            text_font: mono14
-            text_color: 0xC9D3F2
-            text_line_space: 1
-        - label:
-            x: 8
-            y: 452
-            text: "Update from a microSD card: sky-tracker-esp32s3.ota.bin"
-            text_font: mono12
-            text_color: 0x5A6687
-    - id: settings_page          # UI-16
-      skip: true                 # never reached by tap-to-flip
-      bg_color: 0x000000
-      bg_opa: COVER
-      scrollable: false
-      on_load:
-        - lambda: |-
-            sat::settings_fill();
-            {  // HW-9c: the compass offset field: the current value, enabled with a compass
-              char ob[16];
-              snprintf(ob, sizeof(ob), "%d", (int) lroundf(id(compass_offset).state));
-              lv_textarea_set_text(id(ta_offset), ob);
-              sat::mark_field(id(ta_offset), false);
-              sat::field_enable(id(ta_offset), sat::hw::compass_present());
-            }
-            id(bright_on_open) = id(backlight).current_values.get_brightness();
-            id(bright_day_open) = id(bright_day);
-        - lvgl.slider.update:
-            id: sl_bright
-            value: !lambda |-
-              // UI-44: with auto brightness the slider is the daytime level
-              return (int) roundf((id(auto_bright).state ? id(bright_day) : id(bright_on_open)) * 100.0f);
-        - lvgl.keyboard.update:
-            id: settings_kb
-            textarea: ta_heading
-        - lvgl.widget.hide: settings_kb   # shown when a text field is tapped
-        - lambda: |-
-            auto set = [](lv_obj_t *o, bool on) {
-              if (on) lv_obj_add_state(o, LV_STATE_CHECKED); else lv_obj_remove_state(o, LV_STATE_CHECKED);
-            };
-            set(id(sw_sats), id(show_satellites).state);
-            set(id(sw_starlink), id(show_starlink).state);
-            set(id(sw_meo), id(show_meo).state);
-            set(id(sw_geo), id(show_geo).state);
-            set(id(sw_stars), id(show_stars).state);
-            set(id(sw_dusk), id(stars_after_dusk).state);
-            set(id(sw_trails), id(show_trails).state);
-            set(id(sw_miles), id(use_miles).state);
-            set(id(sw_debris), id(show_debris).state);
-            set(id(sw_planets), id(show_planets).state);  // UI-40
-            set(id(sw_autob), id(auto_bright).state);     // UI-44
-            set(id(sw_night), id(night_mode).state);      // UI-45
-            set(id(sw_autoclose), id(auto_close).state);  // UI-72a
-            sat::settings_planet_icon(id(pnl_celestial), 130, 62, id(pnl_alerts), 130, 62);
-            set(id(sw_aur_alerts), id(aurora_alerts).state);  // UI-41a
-            set(id(sw_pl_alerts), id(planet_alerts).state);
-            set(id(sw_sky_alerts), id(sky_alerts).state);  // UI-47..51
-            set(id(sw_station_alerts), id(station_alerts).state);  // UI-41e
-            set(id(sw_launch_alerts), id(launch_alerts).state);
-            set(id(sw_event_alerts), id(event_alerts).state);
-            set(id(sw_lunar_alerts), id(lunar_alerts).state);  // UI-41f
-            set(id(sw_solar_alerts), id(solar_alerts).state);  // UI-41k
-            set(id(sw_swx_alerts), id(swx_alerts).state);          // UI-73
-            set(id(sw_reentry_alerts), id(reentry_alerts).state);  // UI-74
-            set(id(sw_history_alerts), id(history_alerts).state);  // UI-77
-            set(id(sw_countdown), id(launch_countdown).state);     // UI-76
-            set(id(sw_comet_alerts), id(comet_alerts).state);  // UI-41g
-            set(id(sw_splash_alerts), id(splash_alerts).state);  // UI-41h
-            set(id(sw_stations), id(show_stations).state);  // UI-52b
-            set(id(sw_milky_way), id(show_milky_way).state);  // UI-64
-            set(id(sw_comets), id(show_comets).state);        // UI-63
-            // UI-39: cone slider from the entity; UI-16a: open on General
-            lv_slider_set_value(id(sl_cone), (int) id(leo_cone).state, LV_ANIM_OFF);
-            sat::cone_label(id(lbl_cone), (int) id(leo_cone).state);
-            if (auto ix = id(time_zone).active_index()) lv_dropdown_set_selected(id(dd_tz)->obj, *ix);  // UI-70
-            sat::settings_tab(0, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-            // Starlink is part of LEO: editable only while LEO is on
-            if (id(show_satellites).state) lv_obj_remove_state(id(sw_starlink), LV_STATE_DISABLED);
-            else lv_obj_add_state(id(sw_starlink), LV_STATE_DISABLED);
-            if (id(show_satellites).state) lv_obj_remove_state(id(lbl_starlink), LV_STATE_DISABLED);
-            else lv_obj_add_state(id(lbl_starlink), LV_STATE_DISABLED);
-            if (id(show_satellites).state) lv_obj_remove_state(id(ico_starlink), LV_STATE_DISABLED);
-            else lv_obj_add_state(id(ico_starlink), LV_STATE_DISABLED);
-      widgets:
-        - label:                   # UI-16a: the open tab's name (sat::settings_tab)
-            id: settings_title
-            x: 16
-            y: 16
-            text: "Display"
-            text_font: mono16
-            text_color: 0xFF8A1F
-        - button:
-            id: btn_settings_cancel   # UI-72: pressed after a minute untouched
-            x: 240
-            y: 10
-            width: 110
-            height: 38
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "Cancel"
-                  text_font: mono16
-            on_click:
-              - lambda: id(bright_day) = id(bright_day_open);  # UI-44
-              - light.turn_on:           # undo a brightness change
-                  id: backlight
-                  brightness: !lambda return id(bright_on_open);
-                  transition_length: 0s
-              - lvgl.page.show: sky_page
-        - button:
-            x: 360
-            y: 10
-            width: 110
-            height: 38
-            bg_color: 0x2D5BD0
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "Save"
-                  text_font: mono16
-            on_click:
-              - if:
-                  condition:
-                    lambda: |-
-                      if (!sat::settings_parse()) return false;
-                      if (sat::hw::compass_present()) {  // HW-9c: the compass offset, whole degrees -180..180
-                        double o = 0;
-                        const bool ok = sat::parse_num(lv_textarea_get_text(id(ta_offset)), -180, 180, o) && o == floor(o);
-                        sat::mark_field(id(ta_offset), !ok);
-                        if (!ok) {
-                          lv_label_set_text(id(settings_status), "Offset must be -180 to 180");
-                          return false;
-                        }
-                      }
-                      return true;
-                  then:
-                    - lambda: |-
-                        const auto &v = sat::form_values;
-                        if (sat::hw::compass_present())  // HW-9c
-                          id(compass_offset).make_call().set_value((float) atoi(lv_textarea_get_text(id(ta_offset)))).perform();
-                        if (!sat::lock_head) id(map_heading).make_call().set_value(v.heading).perform();
-                        if (!sat::lock_loc) {  // HW-8: GPS owns the location
-                          id(obs_lat).make_call().set_value(v.lat).perform();
-                          id(obs_lon).make_call().set_value(v.lon).perform();
-                        }
-                        if (v.h24) id(clock_24h).turn_on(); else id(clock_24h).turn_off();
-                        id(time_zone).make_call().set_index(lv_dropdown_get_selected(id(dd_tz)->obj)).perform();  // UI-70
-                        auto sw = [](lv_obj_t *o, switch_::Switch *e) {  // UI-21/22
-                          if (lv_obj_has_state(o, LV_STATE_CHECKED)) e->turn_on(); else e->turn_off();
-                        };
-                        sw(id(sw_sats), id(show_satellites));
-                        sw(id(sw_starlink), id(show_starlink));
-                        sw(id(sw_meo), id(show_meo));
-                        sw(id(sw_geo), id(show_geo));
-                        sw(id(sw_stars), id(show_stars));
-                        sw(id(sw_dusk), id(stars_after_dusk));
-                        sw(id(sw_trails), id(show_trails));
-                        sw(id(sw_miles), id(use_miles));
-                        sw(id(sw_debris), id(show_debris));
-                        sw(id(sw_planets), id(show_planets));
-                        sw(id(sw_aur_alerts), id(aurora_alerts));
-                        sw(id(sw_pl_alerts), id(planet_alerts));
-                        sw(id(sw_sky_alerts), id(sky_alerts));
-                        sw(id(sw_station_alerts), id(station_alerts));  // UI-41e
-                        sw(id(sw_launch_alerts), id(launch_alerts));
-                        sw(id(sw_event_alerts), id(event_alerts));
-                        sw(id(sw_lunar_alerts), id(lunar_alerts));  // UI-41f
-                        sw(id(sw_solar_alerts), id(solar_alerts));  // UI-41k
-                        sw(id(sw_swx_alerts), id(swx_alerts));          // UI-73
-                        sw(id(sw_reentry_alerts), id(reentry_alerts));  // UI-74
-                        sw(id(sw_history_alerts), id(history_alerts));  // UI-77
-                        sw(id(sw_countdown), id(launch_countdown));     // UI-76
-                        sw(id(sw_comet_alerts), id(comet_alerts));  // UI-41g
-                        sw(id(sw_splash_alerts), id(splash_alerts));  // UI-41h
-                        sw(id(sw_stations), id(show_stations));  // UI-52b
-                        sw(id(sw_milky_way), id(show_milky_way));  // UI-64
-                        sw(id(sw_comets), id(show_comets));        // UI-63
-                        sw(id(sw_autob), id(auto_bright));
-                        sw(id(sw_night), id(night_mode));
-                        sw(id(sw_autoclose), id(auto_close));  // UI-72a
-                        // UI-39: LEO cone, 5° steps
-                        id(leo_cone).make_call().set_value(sat::cone_snap(lv_slider_get_value(id(sl_cone)))).perform();
-                    - lvgl.page.show: sky_page
-        # UI-16a: five icon-only tabs under the header (Display, Location, Celestial, Satellites,
-        # Alerts); each tab is a panel, only one shown
-        - button:
-            id: tab_display
-            x: 4
-            y: 52
-            width: 91
-            height: 44
-            bg_color: 0x2D5BD0
-            shadow_width: 0
-            radius: 8
-            pad_all: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "\U000F0379"   # monitor
-                  text_font: mdi_card20
-                  text_color: 0xFFFFFF
-            on_click:
-              - lambda: |-
-                  sat::settings_tab(0, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-              - lvgl.widget.hide: settings_kb
-        - button:
-            id: tab_location
-            x: 99
-            y: 52
-            width: 91
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            radius: 8
-            pad_all: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "\U000F034E"   # map-marker
-                  text_font: mdi_card20
-                  text_color: 0xFFFFFF
-            on_click:
-              - lambda: |-
-                  sat::settings_tab(1, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-              - lvgl.widget.hide: settings_kb
-        - button:
-            id: tab_celestial
-            x: 194
-            y: 52
-            width: 91
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            radius: 8
-            pad_all: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "\U000F0594"   # weather-night
-                  text_font: mdi_card20
-                  text_color: 0xFFFFFF
-            on_click:
-              - lambda: |-
-                  sat::settings_tab(2, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-              - lvgl.widget.hide: settings_kb
-        - button:
-            id: tab_satellites
-            x: 289
-            y: 52
-            width: 91
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            radius: 8
-            pad_all: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "\U000F0471"   # satellite-variant
-                  text_font: mdi_card20
-                  text_color: 0xFFFFFF
-            on_click:
-              - lambda: |-
-                  sat::settings_tab(3, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-              - lvgl.widget.hide: settings_kb
-        - button:
-            id: tab_alerts
-            x: 384
-            y: 52
-            width: 91
-            height: 44
-            bg_color: 0x1A2547
-            shadow_width: 0
-            radius: 8
-            pad_all: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "\U000F009E"   # bell-ring
-                  text_font: mdi_card20
-                  text_color: 0xFFFFFF
-            on_click:
-              - lambda: |-
-                  sat::settings_tab(4, id(pnl_display), id(pnl_location), id(pnl_celestial), id(pnl_satellites), id(pnl_alerts), id(tab_display), id(tab_location), id(tab_celestial), id(tab_satellites), id(tab_alerts));
-              - lvgl.widget.hide: settings_kb
-        - obj:
-            id: pnl_display
-            x: 0
-            y: 104
-            width: 480
-            height: 336
-            bg_opa: TRANSP
-            text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-            border_width: 0
-            radius: 0
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            widgets:
-              - label:                 # UI-70
-                  x: 16
-                  y: 16
-                  text: "Time zone"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 14
-                  text: "\U000F01E7"   # earth
-                  text_font: mdi_card20
-                  text_color: 0x7EE0B0
-              - dropdown:
-                  id: dd_tz
-                  x: 190
-                  y: 8
-                  width: 260
-                  height: 36
-                  options:
-                    - "Auto (from HA)"
-                    - "Hawaii"
-                    - "Alaska"
-                    - "Pacific"
-                    - "Mountain"
-                    - "Arizona"
-                    - "Central"
-                    - "Eastern"
-                    - "Atlantic"
-                    - "Newfoundland"
-                    - "UTC"
-                    - "London"
-                    - "Central Europe"
-                    - "Eastern Europe"
-                    - "Moscow"
-                    - "India"
-                    - "China"
-                    - "Japan"
-                    - "Sydney"
-                    - "Auckland"
-                  text_font: mono16
-                  text_color: 0xEEF2FF
-                  bg_color: 0x0E1836
-                  border_color: 0x3A4E86
-                  border_width: 2
-                  pad_all: 6
-                  dropdown_list:
-                    text_font: mono16
-                    text_color: 0xEEF2FF
-                    bg_color: 0x0E1836
-                    border_color: 0x3A4E86
-                    max_height: 300
-                  indicator:           # the arrow is drawn in this part's font; mono16 has no symbols
-                    text_font: montserrat_14
-                    text_color: 0x7E8BB3
-              - label:
-                  x: 16
-                  y: 58
-                  text: "Time format"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 56
-                  text: "\U000F0150"   # clock-outline
-                  text_font: mdi_card20
-                  text_color: 0xA8D8FF
-              - label:
-                  x: 190
-                  y: 58
-                  text: "12h"
-                  text_font: mono16
-              - switch:
-                  id: sw_24h
-                  x: 232
-                  y: 52
-                  width: 56
-                  height: 28
-              - label:
-                  x: 298
-                  y: 58
-                  text: "24h"
-                  text_font: mono16
-              - label:
-                  x: 16
-                  y: 100
-                  text: "Brightness"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 98
-                  text: "\U000F00DF"   # brightness-6
-                  text_font: mdi_card20
-                  text_color: 0xFFD54A
-              - slider:                # HW-6: 1..100 maps onto backlight_min..100% duty
-                  id: sl_bright
-                  x: 200
-                  y: 104
-                  width: 250
-                  height: 14
-                  min_value: 1
-                  max_value: 100
-                  on_value:            # live while dragging; ignores its own echo from on_state
-                    - lambda: |-
-                        float v = x / 100.0f;
-                        if (id(auto_bright).state) {  // UI-44: the day level, shown at tonight's scale
-                          id(bright_day) = v;
-                          v = std::max(0.01f, v * sat::auto_bright_factor());
-                        }
-                        if (fabsf(id(backlight).remote_values.get_brightness() - v) < 0.005f) return;
-                        auto call = id(backlight).turn_on();
-                        call.set_brightness(v);
-                        call.set_transition_length(0);
-                        call.perform();
-              - label:                 # UI-29
-                  x: 16
-                  y: 184
-                  text: "Miles"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 182
-                  text: "\U000F08F0"   # map-marker-distance
-                  text_font: mdi_card20
-                  text_color: 0xA8D8FF
-              - switch:
-                  id: sw_miles
-                  x: 232
-                  y: 178
-                  width: 56
-                  height: 28
-              - label:                 # UI-44
-                  x: 16
-                  y: 142
-                  text: "Auto bright"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 140
-                  text: "\U000F00E1"   # brightness-auto
-                  text_font: mdi_card20
-                  text_color: 0xFFD54A
-              - switch:
-                  id: sw_autob
-                  x: 232
-                  y: 136
-                  width: 56
-                  height: 28
-              - label:
-                  x: 298
-                  y: 144
-                  text: "dims after sunset"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              - label:                 # UI-45
-                  x: 16
-                  y: 226
-                  text: "Night mode"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 224
-                  text: "\U000F0594"   # weather-night
-                  text_font: mdi_card20
-                  text_color: 0xFF6B6B
-              - switch:
-                  id: sw_night
-                  x: 232
-                  y: 220
-                  width: 56
-                  height: 28
-              - label:
-                  x: 298
-                  y: 228
-                  text: "red after dusk"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              - label:                 # UI-72a
-                  x: 16
-                  y: 268
-                  text: "Auto close"
-                  text_font: mono16
-              - label:
-                  x: 140
-                  y: 266
-                  text: "\U000F051B"   # timer-outline
-                  text_font: mdi_card20
-                  text_color: 0xFF6B6B
-              - switch:
-                  id: sw_autoclose
-                  x: 232
-                  y: 262
-                  width: 56
-                  height: 28
-              - label:
-                  x: 298
-                  y: 270
-                  text: "after 1 min idle"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-        - obj:
-            id: pnl_location
-            x: 0
-            y: 104
-            width: 480
-            height: 336
-            bg_opa: TRANSP
-            text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-            border_width: 0
-            radius: 0
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              - label:
-                  x: 16
-                  y: 6
-                  text: "Coordinates"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 4
-                  text: "\U000F01A4"   # crosshairs-gps
-                  text_font: mdi_card20
-                  text_color: 0x7EE0B0
-              - label:
-                  x: 190
-                  y: 6
-                  text: "Dec"
-                  text_font: mono16
-              - switch:
-                  id: sw_dms
-                  x: 232
-                  y: 0
-                  width: 56
-                  height: 28
-                  on_value:
-                    - lambda: |-
-                        id(coord_dms) = x;
-                        sat::settings_set_dms(x);
-              - label:
-                  x: 298
-                  y: 6
-                  text: "DMS"
-                  text_font: mono16
-              - label:
-                  x: 16
-                  y: 46
-                  text: "Latitude"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 44
-                  text: "\U000F0F57"   # latitude
-                  text_font: mdi_card20
-                  text_color: 0x7EE0B0
-              - obj:
-                  id: box_lat_dd
-                  x: 190
-                  y: 38
-                  width: 284
-                  height: 36
-                  bg_opa: TRANSP
-                  text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-                  clickable: false
-                  hidden: false
-                  widgets:
-                    - textarea:
-                        id: ta_lat
-                        x: 0
-                        y: 0
-                        width: 150
-                        height: 36
-                        one_line: true
-                        max_length: 8
-                        accepted_chars: "-.0123456789"
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lat
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 160
-                        y: 10
-                        text: "N +  S -"
-                        text_font: mono12
-                        text_color: 0x7E8BB3
-              - obj:
-                  id: box_lat_dms
-                  x: 190
-                  y: 38
-                  width: 284
-                  height: 36
-                  bg_opa: TRANSP
-                  text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-                  clickable: false
-                  hidden: true
-                  widgets:
-                    - textarea:
-                        id: ta_lat_d
-                        x: 0
-                        y: 0
-                        width: 52
-                        height: 36
-                        one_line: true
-                        max_length: 3
-                        accepted_chars: "0123456789"
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lat_d
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 54
-                        y: 4
-                        text: "°"
-                        text_font: mono16
-                    - textarea:
-                        id: ta_lat_m
-                        x: 66
-                        y: 0
-                        width: 62
-                        height: 36
-                        one_line: true
-                        max_length: 6
-                        accepted_chars: "0123456789."
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lat_m
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 130
-                        y: 4
-                        text: "'"
-                        text_font: mono16
-                    - textarea:
-                        id: ta_lat_s
-                        x: 140
-                        y: 0
-                        width: 62
-                        height: 36
-                        one_line: true
-                        max_length: 4
-                        accepted_chars: "0123456789."
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lat_s
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 204
-                        y: 4
-                        text: "\""
-                        text_font: mono16
-                    - button:
-                        x: 222
-                        y: 0
-                        width: 56
-                        height: 36
-                        bg_color: 0x1A2547
-                        shadow_width: 0
-                        widgets:
-                          - label:
-                              id: lat_hemi
-                              align: CENTER
-                              text: "N"
-                              text_font: mono16
-                        on_click:
-                          - lambda: sat::settings_toggle_hemi(0);
-              - label:
-                  x: 16
-                  y: 88
-                  text: "Longitude"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 86
-                  text: "\U000F0F5A"   # longitude
-                  text_font: mdi_card20
-                  text_color: 0x7EE0B0
-              - obj:
-                  id: box_lon_dd
-                  x: 190
-                  y: 80
-                  width: 284
-                  height: 36
-                  bg_opa: TRANSP
-                  text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-                  clickable: false
-                  hidden: false
-                  widgets:
-                    - textarea:
-                        id: ta_lon
-                        x: 0
-                        y: 0
-                        width: 150
-                        height: 36
-                        one_line: true
-                        max_length: 9
-                        accepted_chars: "-.0123456789"
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lon
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 160
-                        y: 10
-                        text: "E +  W -"
-                        text_font: mono12
-                        text_color: 0x7E8BB3
-              - obj:
-                  id: box_lon_dms
-                  x: 190
-                  y: 80
-                  width: 284
-                  height: 36
-                  bg_opa: TRANSP
-                  text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-                  clickable: false
-                  hidden: true
-                  widgets:
-                    - textarea:
-                        id: ta_lon_d
-                        x: 0
-                        y: 0
-                        width: 52
-                        height: 36
-                        one_line: true
-                        max_length: 3
-                        accepted_chars: "0123456789"
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lon_d
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 54
-                        y: 4
-                        text: "°"
-                        text_font: mono16
-                    - textarea:
-                        id: ta_lon_m
-                        x: 66
-                        y: 0
-                        width: 62
-                        height: 36
-                        one_line: true
-                        max_length: 6
-                        accepted_chars: "0123456789."
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lon_m
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 130
-                        y: 4
-                        text: "'"
-                        text_font: mono16
-                    - textarea:
-                        id: ta_lon_s
-                        x: 140
-                        y: 0
-                        width: 62
-                        height: 36
-                        one_line: true
-                        max_length: 4
-                        accepted_chars: "0123456789."
-                        text_font: mono16
-                        text_color: 0xEEF2FF   # theme default is dark grey
-                        bg_color: 0x0E1836
-                        border_color: 0x3A4E86
-                        border_width: 2
-                        pad_all: 6
-                        on_click:
-                          - lvgl.keyboard.update:
-                              id: settings_kb
-                              textarea: ta_lon_s
-                          - lvgl.widget.show: settings_kb
-                    - label:
-                        x: 204
-                        y: 4
-                        text: "\""
-                        text_font: mono16
-                    - button:
-                        x: 222
-                        y: 0
-                        width: 56
-                        height: 36
-                        bg_color: 0x1A2547
-                        shadow_width: 0
-                        widgets:
-                          - label:
-                              id: lon_hemi
-                              align: CENTER
-                              text: "E"
-                              text_font: mono16
-                        on_click:
-                          - lambda: sat::settings_toggle_hemi(1);
-              - label:
-                  x: 16
-                  y: 136
-                  text: "Heading"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon, as on the Celestial tab
-                  x: 140
-                  y: 134
-                  text: "\U000F1382"   # compass-rose (heading)
-                  text_font: mdi_card20
-                  text_color: 0xA8D8FF
-              - textarea:
-                  id: ta_heading
-                  x: 190
-                  y: 128
-                  width: 90
-                  height: 36
-                  one_line: true
-                  max_length: 3
-                  accepted_chars: "0123456789"
-                  text_font: mono16
-                  text_color: 0xEEF2FF   # theme default is dark grey
-                  bg_color: 0x0E1836
-                  border_color: 0x3A4E86
-                  border_width: 2
-                  pad_all: 6
-                  on_click:
-                    - lvgl.keyboard.update:
-                        id: settings_kb
-                        textarea: ta_heading
-                    - lvgl.widget.show: settings_kb
-              - label:
-                  x: 290
-                  y: 138
-                  text: "deg (0 = N up)"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              # HW-9c: the compass's mounting offset and its calibration, under the heading they steer (both enabled with a compass)
-              - label:
-                  x: 16
-                  y: 184
-                  text: "Offset"
-                  text_font: mono16
-              - label:                 # UI-16a: row icon
-                  x: 140
-                  y: 182
-                  text: "\U000F14C9"   # plus-minus-variant (the offset)
-                  text_font: mdi_card20
-                  text_color: 0xA8D8FF
-              - textarea:
-                  id: ta_offset
-                  x: 190
-                  y: 176
-                  width: 90
-                  height: 36
-                  one_line: true
-                  max_length: 4
-                  accepted_chars: "-0123456789"
-                  text_font: mono16
-                  text_color: 0xEEF2FF
-                  bg_color: 0x0E1836
-                  border_color: 0x3A4E86
-                  border_width: 2
-                  pad_all: 6
-                  on_click:
-                    - lvgl.keyboard.update:
-                        id: settings_kb
-                        textarea: ta_offset
-                    - lvgl.widget.show: settings_kb
-              - label:
-                  x: 290
-                  y: 186
-                  text: "deg (mounting angle)"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              - label:
-                  x: 16
-                  y: 232
-                  text: "Compass"
-                  text_font: mono16
-              - label:
-                  x: 140
-                  y: 230
-                  text: "\U000F018C"   # compass-outline
-                  text_font: mdi_card20
-                  text_color: 0x9FB2EA
-              - button:
-                  id: btn_cal
-                  x: 190
-                  y: 224
-                  width: 150
-                  height: 36
-                  bg_color: 0x1A2547
-                  shadow_width: 0
-                  widgets:
-                    - label:
-                        id: lbl_cal
-                        align: CENTER
-                        text: "Calibrate"
-                        text_font: mono16
-                  disabled:
-                    bg_color: 0x121A33   # HW-9b: greyed out without a compass
-                  on_click:
-                    - lambda: sat::hw::cal_screen_open(esphome::millis());  // HW-9b guided run
-              - label:
-                  id: lbl_cal_state
-                  x: 350
-                  y: 234
-                  text: ""
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              - label:
-                  x: 190
-                  y: 264
-                  text: "Turn the display slowly round"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-        - obj:
-            id: pnl_celestial
-            x: 0
-            y: 104
-            width: 480
-            height: 336
-            bg_opa: TRANSP
-            text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-            border_width: 0
-            radius: 0
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              - label:
-                  x: 16
-                  y: 20
-                  text: "Stars"
-                  text_font: mono16
-              - label:
-                  id: ico_stars
-                  x: 130
-                  y: 18
-                  text: "\U000F0AE2"   # star-four-points
-                  text_font: mdi_card20
-                  text_color: 0xFFF1B8
-              - switch:
-                  id: sw_stars
-                  x: 156
-                  y: 14
-                  width: 56
-                  height: 28
-              - label:
-                  x: 246
-                  y: 20
-                  text: "After dusk"
-                  text_font: mono16
-              - label:
-                  id: ico_dusk
-                  x: 372
-                  y: 18
-                  text: "\U000F059B"   # weather-sunset-down
-                  text_font: mdi_card20
-                  text_color: 0xF2A65A
-              - switch:
-                  id: sw_dusk
-                  x: 400
-                  y: 14
-                  width: 56
-                  height: 28
-              - label:                 # UI-40 (its Saturn picture is added from C++)
-                  id: lbl_planets
-                  x: 16
-                  y: 64
-                  text: "Planets"
-                  text_font: mono16
-              - switch:
-                  id: sw_planets
-                  x: 156
-                  y: 58
-                  width: 56
-                  height: 28
-              - label:                 # UI-63
-                  x: 246
-                  y: 64
-                  text: "Comets"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 62
-                  text: "\U000F0629"   # meteor
-                  text_font: mdi_card20
-                  text_color: 0xA8F0E0
-              - switch:
-                  id: sw_comets
-                  x: 400
-                  y: 58
-                  width: 56
-                  height: 28
-              - label:                 # UI-64
-                  x: 16
-                  y: 108
-                  text: "Milky Way"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 106
-                  text: "\U000F00B8"   # blur-radial
-                  text_font: mdi_card20
-                  text_color: 0xB4C4F0
-              - switch:
-                  id: sw_milky_way
-                  x: 156
-                  y: 102
-                  width: 56
-                  height: 28
-        - obj:
-            id: pnl_satellites
-            x: 0
-            y: 104
-            width: 480
-            height: 336
-            bg_opa: TRANSP
-            text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-            border_width: 0
-            radius: 0
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              - label:                 # UI-39: LEO cone (the Starlink layer: radius from overhead)
-                  x: 16
-                  y: 14
-                  text: "LEO cone"
-                  text_font: mono16
-              - label:
-                  id: ico_cone
-                  x: 130
-                  y: 18
-                  text: "\U000F0937"   # angle-acute
-                  text_font: mdi_card20
-                  text_color: 0x9FB2EA
-              - slider:
-                  id: sl_cone
-                  x: 156
-                  y: 18
-                  width: 224
-                  height: 14
-                  min_value: 15
-                  max_value: 90
-                  on_value:
-                    - lambda: sat::cone_label(id(lbl_cone), x);
-              - label:
-                  id: lbl_cone
-                  x: 404
-                  y: 14
-                  text: "80°"
-                  text_font: mono16
-              - label:
-                  x: 156
-                  y: 36
-                  text: "degrees from overhead"
-                  text_font: mono12
-                  text_color: 0x7E8BB3
-              # UI-21/22/35 layer switches (applied on Save), rows 36 px apart:
-              #   LEO | Starlink, MEO | GEO, Debris | Sat Trails, Stars | After dusk, Miles
-              # UI-33: icons beside the layer switches (not Sat Trails, Miles, Stars, After dusk)
-              - label:
-                  id: ico_leo
-                  x: 130
-                  y: 68
-                  text: "\U000F0471"   # satellite-variant
-                  text_font: mdi_card20
-                  text_color: 0xF1F4FF
-              - label:
-                  id: ico_starlink
-                  x: 372
-                  y: 68
-                  text: "\U000F0909"   # satellite-uplink
-                  text_font: mdi_card20
-                  text_color: 0x8FA8F0
-                  disabled:
-                    text_color: 0x3A4566   # dimmed while LEO is off
-              - label:
-                  id: ico_meo
-                  x: 130
-                  y: 112
-                  text: "\U000F01A4"   # crosshairs-gps
-                  text_font: mdi_card20
-                  text_color: 0x4FD1C5
-              - label:
-                  id: ico_geo
-                  x: 372
-                  y: 112
-                  text: "\U000F01E7"   # earth
-                  text_font: mdi_card20
-                  text_color: 0xF6B93B
-              - label:
-                  id: ico_debris
-                  x: 130
-                  y: 156
-                  text: "\U000F0A79"   # trash-can
-                  text_font: mdi_card20
-                  text_color: 0xB39B7D
-              - label:                 # UI-33: Sat Trails, Stars, After dusk icons (4.5.0)
-                  id: ico_trails
-                  x: 372
-                  y: 156
-                  text: "\U000F1741"   # star-shooting
-                  text_font: mdi_card20
-                  text_color: 0x9FB2EA
-              - label:
-                  x: 16
-                  y: 70
-                  text: "LEO"
-                  text_font: mono16
-              - switch:
-                  id: sw_sats
-                  x: 156
-                  y: 64
-                  width: 56
-                  height: 28
-                  on_value:            # Starlink editable only while LEO is on
-                    - lambda: |-
-                        if (x) {
-                          lv_obj_remove_state(id(sw_starlink), LV_STATE_DISABLED);
-                          lv_obj_remove_state(id(lbl_starlink), LV_STATE_DISABLED);
-                          lv_obj_remove_state(id(ico_starlink), LV_STATE_DISABLED);
-                        } else {
-                          lv_obj_add_state(id(sw_starlink), LV_STATE_DISABLED);
-                          lv_obj_add_state(id(lbl_starlink), LV_STATE_DISABLED);
-                          lv_obj_add_state(id(ico_starlink), LV_STATE_DISABLED);
-                        }
-              - label:
-                  id: lbl_starlink
-                  x: 250
-                  y: 70
-                  text: "Starlink"
-                  text_font: mono16
-                  disabled:
-                    text_color: 0x5A6687   # dimmed while LEO is off
-              - switch:
-                  id: sw_starlink
-                  x: 400
-                  y: 64
-                  width: 56
-                  height: 28
-              - label:
-                  x: 16
-                  y: 114
-                  text: "MEO"
-                  text_font: mono16
-              - switch:
-                  id: sw_meo
-                  x: 156
-                  y: 108
-                  width: 56
-                  height: 28
-              - label:
-                  x: 250
-                  y: 114
-                  text: "GEO"
-                  text_font: mono16
-              - switch:
-                  id: sw_geo
-                  x: 400
-                  y: 108
-                  width: 56
-                  height: 28
-              - label:                 # UI-35: rocket bodies and debris
-                  x: 16
-                  y: 158
-                  text: "Debris"
-                  text_font: mono16
-              - switch:
-                  id: sw_debris
-                  x: 156
-                  y: 152
-                  width: 56
-                  height: 28
-              - label:                 # UI-26
-                  x: 250
-                  y: 158
-                  text: "Sat Trails"
-                  text_font: mono16
-              - switch:
-                  id: sw_trails
-                  x: 400
-                  y: 152
-                  width: 56
-                  height: 28
-              - label:                 # UI-52b: ISS and Tiangong on the map
-                  x: 16
-                  y: 202
-                  text: "Stations"
-                  text_font: mono16
-              - label:
-                  id: ico_stations
-                  x: 130
-                  y: 200
-                  text: "\U000F1383"   # space-station
-                  text_font: mdi_card20
-                  text_color: 0xFF8A1F
-              - switch:
-                  id: sw_stations
-                  x: 156
-                  y: 196
-                  width: 56
-                  height: 28
-        - obj:
-            id: pnl_alerts
-            x: 0
-            y: 104
-            width: 480
-            height: 336
-            bg_opa: TRANSP
-            text_color: 0xC9D3F2   # obj containers take the theme text colour (dark grey) otherwise
-            border_width: 0
-            radius: 0
-            pad_all: 0
-            scrollable: false
-            clickable: false
-            hidden: true
-            widgets:
-              - label:                 # UI-41a: left, the sky; right, spaceflight and comets (UI-41j)
-                  x: 16
-                  y: 20
-                  text: "Aurora"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 18
-                  text: "\U000F1BB9"   # aurora
-                  text_font: mdi_card20
-                  text_color: 0x7EE0B0
-              - switch:
-                  id: sw_aur_alerts
-                  x: 156
-                  y: 14
-                  width: 56
-                  height: 28
-              - label:                 # its alignment picture is added from C++
-                  x: 16
-                  y: 64
-                  text: "Planets"
-                  text_font: mono16
-              - switch:
-                  id: sw_pl_alerts
-                  x: 156
-                  y: 58
-                  width: 56
-                  height: 28
-              - label:                 # UI-47: meteor showers
-                  x: 16
-                  y: 108
-                  text: "Sky events"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 106
-                  text: "\U000F0594"   # weather-night
-                  text_font: mdi_card20
-                  text_color: 0xA8D8FF
-              - switch:
-                  id: sw_sky_alerts
-                  x: 156
-                  y: 102
-                  width: 56
-                  height: 28
-              - label:                 # UI-41f
-                  x: 16
-                  y: 152
-                  text: "Lunar"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 150
-                  text: "\U000F0F62"   # moon-full
-                  text_font: mdi_card20
-                  text_color: 0xDCE2EE
-              - switch:
-                  id: sw_lunar_alerts
-                  x: 156
-                  y: 146
-                  width: 56
-                  height: 28
-              - label:                 # UI-41k: solar eclipses, solstices, equinoxes
-                  x: 16
-                  y: 196
-                  text: "Solar"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 194
-                  text: "\U000F0599"   # weather-sunny
-                  text_font: mdi_card20
-                  text_color: 0xFFD54A
-              - switch:
-                  id: sw_solar_alerts
-                  x: 156
-                  y: 190
-                  width: 56
-                  height: 28
-              - label:                 # UI-73: NOAA space weather
-                  x: 16
-                  y: 240
-                  text: "Space wx"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 238
-                  text: "\U000F17FE"   # sun-wireless
-                  text_font: mdi_card20
-                  text_color: 0xFFD27F
-              - switch:
-                  id: sw_swx_alerts
-                  x: 156
-                  y: 234
-                  width: 56
-                  height: 28
-              - label:                 # UI-77: on this day in space history
-                  x: 16
-                  y: 284
-                  text: "This day"
-                  text_font: mono16
-              - label:
-                  x: 130
-                  y: 282
-                  text: "\U000F09D3"   # calendar-star
-                  text_font: mdi_card20
-                  text_color: 0xC5B3F0
-              - switch:
-                  id: sw_history_alerts
-                  x: 156
-                  y: 278
-                  width: 56
-                  height: 28
-              - label:                 # UI-54
-                  x: 246
-                  y: 20
-                  text: "Launch"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 18
-                  text: "\U000F14DE"   # rocket-launch
-                  text_font: mdi_card20
-                  text_color: 0xFFC46B
-              - switch:
-                  id: sw_launch_alerts
-                  x: 400
-                  y: 14
-                  width: 56
-                  height: 28
-              - label:                 # UI-54c: dockings, undockings, EVAs
-                  x: 246
-                  y: 64
-                  text: "Dockings"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 62
-                  text: "\U000F1616"   # connection
-                  text_font: mdi_card20
-                  text_color: 0x8FD3FF
-              - switch:
-                  id: sw_event_alerts
-                  x: 400
-                  y: 58
-                  width: 56
-                  height: 28
-              - label:                 # UI-41h
-                  x: 246
-                  y: 108
-                  text: "Splashdowns"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 106
-                  text: "\U000F0CB4"   # parachute
-                  text_font: mdi_card20
-                  text_color: 0xE8743B
-              - switch:
-                  id: sw_splash_alerts
-                  x: 400
-                  y: 102
-                  width: 56
-                  height: 28
-              - label:                 # UI-41e: ISS and Tiangong passes
-                  x: 246
-                  y: 152
-                  text: "Stations"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 150
-                  text: "\U000F1383"   # space-station
-                  text_font: mdi_card20
-                  text_color: 0xFF8A1F
-              - switch:
-                  id: sw_station_alerts
-                  x: 400
-                  y: 146
-                  width: 56
-                  height: 28
-              - label:                 # UI-41g
-                  x: 246
-                  y: 196
-                  text: "Comets"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 194
-                  text: "\U000F0629"   # meteor
-                  text_font: mdi_card20
-                  text_color: 0xA8F0E0
-              - switch:
-                  id: sw_comet_alerts
-                  x: 400
-                  y: 190
-                  width: 56
-                  height: 28
-              - label:                 # UI-74: rocket stages and satellites coming down
-                  x: 246
-                  y: 240
-                  text: "Re-entry"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 238
-                  text: "\U000F15D7"   # fire-alert
-                  text_font: mdi_card20
-                  text_color: 0xFF8A65
-              - switch:
-                  id: sw_reentry_alerts
-                  x: 400
-                  y: 234
-                  width: 56
-                  height: 28
-              - label:                 # UI-76: full screen from T-10 min
-                  x: 246
-                  y: 284
-                  text: "Countdown"
-                  text_font: mono16
-              - label:
-                  x: 372
-                  y: 282
-                  text: "\U000F051B"   # timer-outline
-                  text_font: mdi_card20
-                  text_color: 0xFFC46B
-              - switch:
-                  id: sw_countdown
-                  x: 400
-                  y: 278
-                  width: 56
-                  height: 28
-        - button:                # UI-67: About (version, device, credits), lower right
-            id: btn_about
-            x: 362
-            y: 440
-            width: 110
-            height: 34
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "About"
-                  text_font: mono16
-            on_click:
-              - lvgl.widget.hide: settings_kb
-              - lvgl.page.show: about_page
-        - button:                # UI-68: check for a newer release now
-            id: btn_updates
-            x: 206
-            y: 440
-            width: 150
-            height: 34
-            bg_color: 0x1A2547
-            shadow_width: 0
-            widgets:
-              - label:
-                  align: CENTER
-                  text: "Upgrade Check"
-                  text_font: mono16
-            on_click:
-              - lvgl.widget.hide: settings_kb
-              - lambda: sat::upd::check_now();
-        - label:
-            id: settings_status
-            x: 16                # under the panels, clear of the Upgrade Check and About buttons; wraps
-            y: 446
-            width: 182
-            text: ""
-            text_font: mono12
-            text_color: 0xFF5A5A
-        - keyboard:
-            id: settings_kb
-            mode: NUMBER
-            textarea: ta_heading
-            align: BOTTOM_MID    # LVGL keyboards align to the bottom themselves; x/y would offset from there
-            width: 480
-            height: 164
-            hidden: true         # appears when a text field is tapped, over the switches
-            on_ready:
-              - lvgl.widget.hide: settings_kb
-            on_cancel:
-              - lvgl.widget.hide: settings_kb
-            bg_color: 0x0E1836
-            items:
-              bg_color: 0x1A2547
-              text_color: 0xC9D3F2
-              border_width: 0
-              checked:           # the keyboard/OK control keys
-                bg_color: 0x2A3A66
-                text_color: 0xC9D3F2
+                  id: lbl_btn_

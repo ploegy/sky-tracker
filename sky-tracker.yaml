@@ -281,6 +281,8 @@ time:
     id: sntp_time
     timezone: ${timezone}
 
+http_request:
+
 ota:
   - platform: esphome
   - platform: http_request

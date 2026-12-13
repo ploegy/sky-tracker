@@ -216,7 +216,6 @@ display:
     id: main_display
     update_interval: never
     auto_clear_enabled: false
-    pclk_frequency: 12MHz
 
 touchscreen:
   - platform: gt911

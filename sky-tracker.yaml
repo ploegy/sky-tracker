@@ -1582,6 +1582,10 @@ switch:
 
 button:
   - platform: template
+    name: "Show Sky Page"
+    on_press:
+      - lvgl.page.show: sky_page
+  - platform: template
     id: btn_calibrate_compass
     name: Calibrate Compass
     web_server:

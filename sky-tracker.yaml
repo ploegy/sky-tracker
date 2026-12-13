@@ -145,7 +145,7 @@ esphome:
               id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 50);
             };
             tracker::upd::ota_hook_error = []() { sat::ota_error(); };
-            tracker::display::factor_now = []() { return sat::auto_bright_factor(); };
+            tracker::display::factor_now = []() { return id(auto_bright).state ? std::max(0.25f, sat::auto_bright_factor()) : 1.0f; };
             sat::upd::set_button(id(upd_btn));
             sat::upd::init(id(fw_update), id(setup_title)->get_lv_font(), id(mono16)->get_lv_font(),
                            id(mono12)->get_lv_font());

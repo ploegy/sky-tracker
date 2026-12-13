@@ -42,9 +42,6 @@ esphome:
             get_mac_address_raw(mac);
             char ssid[33];
             snprintf(ssid, sizeof(ssid), "Sky Tracker - %02X%02X", mac[4], mac[5]);
-            auto ap = id(wifi_comp).get_ap();
-            ap.set_ssid(ssid);
-            id(wifi_comp).set_ap(ap);
     - priority: -200
       then:
         - delay: 3min

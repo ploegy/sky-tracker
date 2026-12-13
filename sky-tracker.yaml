@@ -203,7 +203,7 @@ output:
     pin: GPIO2
     id: backlight_pwm
     frequency: 1220Hz
-    min_power: 0.25
+    min_power: 0.50
     zero_means_zero: false
 
 light:
@@ -215,31 +215,11 @@ light:
 
 display:
   - platform: mipi_rgb
+    model: ESP32-8048S050
     id: main_display
-    model: RPI
-    color_order: RGB
-    invert_colors: true
     update_interval: never
     auto_clear_enabled: false
-    dimensions:
-      width: 800
-      height: 480
-    de_pin: GPIO40
-    hsync_pin: GPIO39
-    vsync_pin: GPIO41
-    pclk_pin: GPIO42
     pclk_frequency: 12MHz
-    pclk_inverted: true
-    hsync_pulse_width: 4
-    hsync_back_porch: 8
-    hsync_front_porch: 8
-    vsync_pulse_width: 4
-    vsync_back_porch: 8
-    vsync_front_porch: 8
-    data_pins:
-      red: [45, 48, 47, 21, 14]
-      green: [5, 6, 7, 15, 16, 4]
-      blue: [8, 3, 46, 9, 1]
 
 touchscreen:
   - platform: gt911

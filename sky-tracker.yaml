@@ -530,7 +530,7 @@ interval:
     then:
       - lambda: |-
           if (!id(auto_bright).state || id(settings_page)->is_showing() || !id(backlight).current_values.is_on()) return;
-          const float want = std::max(0.01f, id(bright_day) * sat::auto_bright_factor());
+          const float want = std::max((float) ${backlight_min}, id(bright_day) * sat::auto_bright_factor());
           if (fabsf(id(backlight).current_values.get_brightness() - want) < 0.01f) return;
           auto call = id(backlight).turn_on();
           call.set_brightness(want);
@@ -2766,7 +2766,7 @@ lvgl:
                         float v = x / 100.0f;
                         if (id(auto_bright).state) {
                           id(bright_day) = v;
-                          v = std::max(0.01f, v * sat::auto_bright_factor());
+                          v = std::max((float) ${backlight_min}, v * sat::auto_bright_factor());
                         }
                         if (fabsf(id(backlight).remote_values.get_brightness() - v) < 0.005f) return;
                         auto call = id(backlight).turn_on();

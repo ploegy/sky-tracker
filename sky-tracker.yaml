@@ -490,56 +490,14 @@ interval:
   - interval: 30s
     id: interval_2
     then:
-      - lambda: |-
-          if (!id(auto_bright).state || id(settings_page)->is_showing() || !id(backlight).current_values.is_on()) return;
-          const float want = std::max(0.25f, id(bright_day) * sat::auto_bright_factor());
-          if (fabsf(id(backlight).current_values.get_brightness() - want) < 0.01f) return;
-          auto call = id(backlight).turn_on();
-          call.set_brightness(want);
-          call.set_transition_length(3000);
-          call.perform();
-  - interval: 1s
+      - output.turn_on: backlight_pwm
+      
+- interval: 1s
     id: interval_4
     then:
+      - output.turn_on: backlight_pwm
       - lambda: |-
           if (id(debug_page)->is_showing()) {
-            static char b[1800];
-            const uint32_t s = esphome::millis() / 1000;
-            char up[24];
-            sat::fmt_dur((double) s, up, sizeof(up));
-            const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
-            int k = snprintf(b, sizeof(b),
-                             "SYSTEM\n  IP %s\n  Wi-Fi %s  %d dBm\n  Firmware %s  ESPHome %s\n"
-                             "  Up %s  RAM %u kB  PSRAM %u kB free\n",
-                             ip.empty() ? "-" : ip.c_str(), ssid.empty() ? "-" : ssid.c_str(),
-                             (int) id(wifi_comp).wifi_rssi(), "${fw_version}", ESPHOME_VERSION,
-                             up,
-                             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-                             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-            char orb[400];
-            sat::orbital_debug(orb, sizeof(orb), sat::clock_now());
-            char diag[600];
-            skydiag::debug_text(diag, sizeof(diag));
-            if (k < (int) sizeof(b)) snprintf(b + k, sizeof(b) - k, "%s\n%s", orb, diag);
-            lv_label_set_text(id(debug_label), b);
-          } else if (id(about_page)->is_showing()) {
-            static char b[200];
-            const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
-            tracker::about::device_text(b, sizeof(b), App.get_name().c_str(), ip.c_str(), ssid.c_str(),
-                                   (int) id(wifi_comp).wifi_rssi(), get_mac_address_pretty().c_str(),
-                                   esphome::millis() / 1000.0);
-            if (strcmp(lv_label_get_text(id(about_dev)), b) != 0) lv_label_set_text(id(about_dev), b);
-          } else if (id(debug2_page)->is_showing()) {
-            static char b[1400];
-            sat::hw::debug_text(b, sizeof(b), esphome::millis(), 2);
-            lv_label_set_text(id(debug2_label), b);
-            const bool can = sat::hw::compass_present();
-            if (can == lv_obj_has_state(id(btn_dbg_cal), LV_STATE_DISABLED)) {
-              if (can) lv_obj_remove_state(id(btn_dbg_cal), LV_STATE_DISABLED);
-              else lv_obj_add_state(id(btn_dbg_cal), LV_STATE_DISABLED);
-              lv_obj_set_style_text_color(id(lbl_btn_dbg_cal), lv_color_hex(can ? 0xEEF2FF : 0x4A5577), 0);
-            }
-          }
   - interval: 50ms
     id: interval_5
     then:

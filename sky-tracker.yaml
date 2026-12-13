@@ -332,8 +332,8 @@ improv_serial:
 
 wifi:
   id: wifi_comp
-  ssid: Ploeger
-  password: 2812301343720029
+  ssid: "Ploeger"
+  password: "2812301343720029"
   reboot_timeout: 0s
   ap:
     ssid: "${ap_name}"

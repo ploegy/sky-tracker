@@ -327,16 +327,17 @@ api:
                 id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
             }
 
+captive_portal:
+improv_serial:
+
 wifi:
   id: wifi_comp
+  ssid: Ploeger
+  password: 2812301343720029
   reboot_timeout: 0s
   ap:
     ssid: "${ap_name}"
     ap_timeout: 30s
-    manual_ip:
-      static_ip: 192.168.4.1
-      gateway: 192.168.4.1
-      subnet: 255.255.255.0
 
 web_server:
   port: 80
@@ -530,7 +531,7 @@ interval:
     then:
       - lambda: |-
           if (!id(auto_bright).state || id(settings_page)->is_showing() || !id(backlight).current_values.is_on()) return;
-          const float want = std::max((float) ${backlight_min}, id(bright_day) * sat::auto_bright_factor());
+          const float want = std::max(0.25f, id(bright_day) * sat::auto_bright_factor());
           if (fabsf(id(backlight).current_values.get_brightness() - want) < 0.01f) return;
           auto call = id(backlight).turn_on();
           call.set_brightness(want);

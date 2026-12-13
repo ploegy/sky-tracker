@@ -199,15 +199,12 @@ i2c:
   scan: false
 
 output:
-  - platform: ledc
+  - platform: gpio
     pin: GPIO2
     id: backlight_pwm
-    frequency: 1220Hz
-    min_power: 0.50
-    zero_means_zero: false
 
 light:
-  - platform: monochromatic
+  - platform: binary
     output: backlight_pwm
     id: backlight
     name: "Backlight"

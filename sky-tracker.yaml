@@ -64,11 +64,7 @@ esphome:
             sat::logo_show(id(boot_logo), 200);
             sat::logo_meteor(id(boot_logo), 1);
             lv_refr_now(nullptr);
-            {
-              float b = 0.0f;
-              id(backlight).current_values_as_brightness(&b);
-              id(backlight_pwm).set_level(b);
-            }
+            id(backlight_pwm).turn_on();
             sat::Config c;
             c.lat = std::isnan(id(obs_lat).state) ? ${observer_lat} : id(obs_lat).state;
             c.lon = std::isnan(id(obs_lon).state) ? ${observer_lon} : id(obs_lon).state;

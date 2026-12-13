@@ -204,15 +204,12 @@ i2c:
   scan: false
 
 output:
-  - platform: ledc
+  - platform: gpio
     pin: GPIO2
     id: backlight_pwm
-    frequency: 20000Hz
-    min_power: 0.50
-    zero_means_zero: false
 
 light:
-  - platform: monochromatic
+  - platform: binary
     output: backlight_pwm
     id: backlight
     name: "Backlight"
@@ -224,6 +221,7 @@ display:
     id: main_display
     update_interval: never
     auto_clear_enabled: false
+    pclk_frequency: 12MHz
 
 touchscreen:
   - platform: gt911

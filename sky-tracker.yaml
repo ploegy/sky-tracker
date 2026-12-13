@@ -381,7 +381,7 @@ web_server:
     - id: grp_system
       name: System
       sorting_weight: 50
-      update:
+update:
   - platform: http_request
     id: fw_update
     name: Firmware

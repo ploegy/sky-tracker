@@ -207,6 +207,9 @@ output:
   - platform: ledc
     pin: GPIO2
     id: backlight_pwm
+    frequency: 1000Hz
+    min_power: 0.25
+    zero_means_zero: false
 
 light:
   - platform: monochromatic

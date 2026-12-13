@@ -1032,7 +1032,8 @@ number:
       sorting_weight: 0
     on_value:
       - lambda: sat::set_starlink_radius((int) x);
-  - id: backlight_pct
+  - platform: template
+    id: backlight_pct
     name: Backlight
     icon: mdi:brightness-6
     unit_of_measurement: "%"

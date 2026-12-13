@@ -471,7 +471,7 @@ interval:
     id: interval_1
     then:
       ...
-  - interval: 30s
+- interval: 30s
     id: interval_2
     then:
       - output.turn_on: backlight_pwm

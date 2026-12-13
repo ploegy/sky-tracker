@@ -293,7 +293,7 @@ logger:
 external_components:
   - source:
       type: git
-      url: https://github.com/akcoder/sky-tracker
+      url: https://github.com/ploegy/sky-tracker
       ref: main
     components: [sky_tracker]
   - source:

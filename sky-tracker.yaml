@@ -225,7 +225,7 @@ light:
 
 display:
   - platform: mipi_rgb
-    model: JC8048W550
+    model: ESP32-8048S050
     id: main_display
     update_interval: never
     auto_clear_enabled: false

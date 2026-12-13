@@ -120,7 +120,6 @@ esphome:
             sat::set_splash_alerts(id(splash_alerts).state);
             sat::set_night(id(night_mode).state);
             sat::setup(c, w);
-            sat::vs::install(id(main_display));
             sat::night_install();
             sat::settings_bind(id(ta_heading), id(ta_lat), id(ta_lon), id(sw_24h), id(settings_status));
             sat::settings_title = id(settings_title);
@@ -180,7 +179,7 @@ esp32:
       CONFIG_FATFS_LFN_HEAP: y
       CONFIG_FATFS_MAX_LFN: "255"
       CONFIG_LCD_RGB_RESTART_IN_VSYNC: y
-      CONFIG_SPIRAM_XIP_FROM_PSRAM: y
+      # CONFIG_SPIRAM_XIP_FROM_PSRAM: y
       CONFIG_ESP32S3_DATA_CACHE_LINE_64B: y
       CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB: y
       CONFIG_LWIP_TCP_WND_DEFAULT: "16384"
@@ -288,6 +287,7 @@ ota:
 
 logger:
   baud_rate: 115200
+  hardware_uart: UART0
   level: INFO
 
 external_components:

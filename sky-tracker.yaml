@@ -1145,6 +1145,15 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
   - platform: template
+    id: auto_bright
+    name: Auto Brightness
+    web_server:
+      sorting_group_id: grp_display
+      sorting_weight: 4
+    icon: mdi:brightness-auto
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
     id: clock_24h
     name: 24-hour Clock
     web_server:

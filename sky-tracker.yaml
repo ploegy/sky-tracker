@@ -333,12 +333,10 @@ wifi:
   ap:
     ssid: "${ap_name}"
     ap_timeout: 30s
-  on_connect:
-    - lambda: |-
-        sat::sntp_kick();
-        sat::dns_check("connected");
-  on_disconnect:
-    - lambda: sat::sntp_hold();
+    manual_ip:
+      static_ip: 192.168.4.1
+      gateway: 192.168.4.1
+      subnet: 255.255.255.0
 
 web_server:
   port: 80

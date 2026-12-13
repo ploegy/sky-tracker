@@ -196,13 +196,6 @@ psram:
   mode: octal
   speed: 80MHz
 
-packages:
-  tracker_board:
-    url: ${tracker_common_url}
-    ref: ${tracker_common_ref}
-    files: [boards/backlight.yaml]
-    refresh: 1d
-
 # ------------------------------------------------------------------ Guition JC8048W550 Hardware
 i2c:
   id: bus_a
@@ -494,6 +487,14 @@ globals:
     type: bool
     restore_value: true
     initial_value: "false"
+  - id: bright_day
+    type: float
+    restore_value: true
+    initial_value: "1.0"
+  - id: bright_on_open
+    type: float
+    restore_value: false
+    initial_value: "1.0"
 
 interval:
   - interval: 60s
@@ -1033,10 +1034,22 @@ number:
       sorting_weight: 0
     on_value:
       - lambda: sat::set_starlink_radius((int) x);
-  - id: !extend backlight_pct
+  - id: backlight_pct
+    name: Backlight
+    icon: mdi:brightness-6
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 1
+    optimistic: true
+    initial_value: 100
     web_server:
       sorting_group_id: grp_display
       sorting_weight: 1
+    on_value:
+      - light.turn_on:
+          id: backlight
+          brightness: !lambda return x / 100.0f;
   - platform: template
     id: map_heading
     name: Map Heading

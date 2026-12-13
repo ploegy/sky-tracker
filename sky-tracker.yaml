@@ -493,14 +493,6 @@ globals:
     type: float
     restore_value: false
     initial_value: "1.0"
-  - id: bright_day
-    type: float
-    restore_value: true
-    initial_value: "1.0"
-  - id: bright_on_open
-    type: float
-    restore_value: false
-    initial_value: "1.0"
   - id: bright_day_open
     type: float
     restore_value: false

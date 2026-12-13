@@ -16,9 +16,9 @@ substitutions:
   timezone: Europe/Berlin # UI-70: built-in zone before Home Assistant syncs
   tracker_common_url: https://github.com/akcoder/tracker-common
   tracker_common_ref: v0.4.6
-  backlight_min: "0.10"   # HW-6: lowest PWM duty that is still visible
+  backlight_min: "0.25"   # HW-6: lowest PWM duty that is still visible on JC8048W550
   gps_rx_pin: "44"        # Remapped from 42 (PCLK on JC8048W550) to rear JST RX GPIO44
-  wifi_name: "your Wi-Fi network"
+  wifi_name: "Ploeger"
 
 esphome:
   name: ${name}
@@ -42,6 +42,9 @@ esphome:
             get_mac_address_raw(mac);
             char ssid[33];
             snprintf(ssid, sizeof(ssid), "Sky Tracker - %02X%02X", mac[4], mac[5]);
+            auto ap = id(wifi_comp).get_ap();
+            ap.set_ssid(ssid);
+            id(wifi_comp).set_ap(ap);
     - priority: -200
       then:
         - delay: 3min
@@ -61,7 +64,7 @@ esphome:
             sat::logo_show(id(boot_logo), 200);
             sat::logo_meteor(id(boot_logo), 1);
             lv_refr_now(nullptr);
-            id(backlight_pwm).turn_on();
+            id(backlight_pwm).set_level(1.0f);
             sat::Config c;
             c.lat = std::isnan(id(obs_lat).state) ? ${observer_lat} : id(obs_lat).state;
             c.lon = std::isnan(id(obs_lon).state) ? ${observer_lon} : id(obs_lon).state;
@@ -149,7 +152,7 @@ esphome:
             sat::rocket::countdown_fonts(id(mono72)->get_lv_font(), id(mono18)->get_lv_font(), id(mono16)->get_lv_font(),
                                          id(mono12)->get_lv_font());
             sat::rocket::set_countdown(id(launch_countdown).state);
-            sat::rocket::play_boot();
+            // sat::rocket::play_boot();
             lv_label_set_text(id(wifi_title), "Connecting to Wi-Fi");
             sat::tz::init();
 
@@ -172,7 +175,6 @@ esp32:
       CONFIG_FATFS_LFN_HEAP: y
       CONFIG_FATFS_MAX_LFN: "255"
       CONFIG_LCD_RGB_RESTART_IN_VSYNC: y
-      # CONFIG_SPIRAM_XIP_FROM_PSRAM: y
       CONFIG_ESP32S3_DATA_CACHE_LINE_64B: y
       CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB: y
       CONFIG_LWIP_TCP_WND_DEFAULT: "16384"
@@ -201,6 +203,8 @@ output:
     pin: GPIO2
     id: backlight_pwm
     frequency: 1220Hz
+    min_power: 0.25
+    zero_means_zero: false
 
 light:
   - platform: monochromatic
@@ -224,7 +228,7 @@ display:
     hsync_pin: GPIO39
     vsync_pin: GPIO41
     pclk_pin: GPIO42
-    pclk_frequency: 16MHz
+    pclk_frequency: 12MHz
     pclk_inverted: true
     hsync_pulse_width: 4
     hsync_back_porch: 8

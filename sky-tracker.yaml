@@ -472,7 +472,21 @@ interval:
     then:
       - lambda: |-
           if (sat::hw::compass_poll(esphome::millis())) {
-            ...
+            auto c = sat::hw::calibrate_finish();
+            if (c.valid) {
+              id(cal_cx) = c.cx; id(cal_cy) = c.cy; id(cal_sx) = c.sx; id(cal_sy) = c.sy; id(cal_ok) = true;
+              sat::show_notice("Compass calibrated", 8);
+            } else {
+              sat::show_notice("Compass calibration failed: turn the display a full circle", 12);
+            }
+            sat::hw::cal_screen_result(c.valid);
+          }
+          sat::hw::cal_screen_update(esphome::millis());
+          if (sat::finder_open()) {
+            const float mag = sat::hw::magnetic_heading(id(compass_reverse).state);
+            sat::finder_update(std::isnan(mag) ? NAN
+                               : sat::hw::wrap360(mag + sat::declination() + id(compass_offset).state));
+          }
   - interval: 30s
     id: interval_2
     then:
@@ -483,23 +497,188 @@ interval:
       - output.turn_on: backlight_pwm
       - lambda: |-
           if (id(debug_page)->is_showing()) {
-            ...
+            static char b[1800];
+            const uint32_t s = esphome::millis() / 1000;
+            char up[24];
+            sat::fmt_dur((double) s, up, sizeof(up));
+            const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
+            int k = snprintf(b, sizeof(b),
+                             "SYSTEM\n  IP %s\n  Wi-Fi %s  %d dBm\n  Firmware %s  ESPHome %s\n"
+                             "  Up %s  RAM %u kB  PSRAM %u kB free\n",
+                             ip.empty() ? "-" : ip.c_str(), ssid.empty() ? "-" : ssid.c_str(),
+                             (int) id(wifi_comp).wifi_rssi(), "${fw_version}", ESPHOME_VERSION,
+                             up,
+                             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+            char orb[400];
+            sat::orbital_debug(orb, sizeof(orb), sat::clock_now());
+            char diag[600];
+            skydiag::debug_text(diag, sizeof(diag));
+            if (k < (int) sizeof(b)) snprintf(b + k, sizeof(b) - k, "%s\n%s", orb, diag);
+            lv_label_set_text(id(debug_label), b);
+          } else if (id(about_page)->is_showing()) {
+            static char b[200];
+            const std::string ip = id(ip_addr).state, ssid = id(wifi_ssid_info).state;
+            tracker::about::device_text(b, sizeof(b), App.get_name().c_str(), ip.c_str(), ssid.c_str(),
+                                   (int) id(wifi_comp).wifi_rssi(), get_mac_address_pretty().c_str(),
+                                   esphome::millis() / 1000.0);
+            if (strcmp(lv_label_get_text(id(about_dev)), b) != 0) lv_label_set_text(id(about_dev), b);
+          } else if (id(debug2_page)->is_showing()) {
+            static char b[1400];
+            sat::hw::debug_text(b, sizeof(b), esphome::millis(), 2);
+            lv_label_set_text(id(debug2_label), b);
+            const bool can = sat::hw::compass_present();
+            if (can == lv_obj_has_state(id(btn_dbg_cal), LV_STATE_DISABLED)) {
+              if (can) lv_obj_remove_state(id(btn_dbg_cal), LV_STATE_DISABLED);
+              else lv_obj_add_state(id(btn_dbg_cal), LV_STATE_DISABLED);
+              lv_obj_set_style_text_color(id(lbl_btn_dbg_cal), lv_color_hex(can ? 0xEEF2FF : 0x4A5577), 0);
+            }
+          }
   - interval: 50ms
     id: interval_5
     then:
       - lambda: |-
-          ...
+          const uint32_t now = esphome::millis();
+          uint8_t c;
+          int n = 0;
+          while (n++ < 512 && id(gps_uart).available() && id(gps_uart).read_byte(&c))
+            sat::hw::nmea_feed(c, now);
   - interval: 1s
     id: interval_6
     then:
       - lambda: |-
-          ...
+          const auto &m = sat::hw::nmea;
+          const bool valid = sat::hw::nmea_fix_ok(esphome::millis());
+          sat::hw::gps_update(esphome::millis(), m.chars, valid, m.lat, m.lon, m.alt, m.sats_used < 0 ? 0 : m.sats_used);
+          {
+            const uint32_t nb = sat::hw::gps_diag_tick(esphome::millis(), m.chars, m.passed, m.failed);
+            if (nb) {
+              id(gps_uart).set_baud_rate(nb);
+              id(gps_uart).load_settings(false);
+            }
+          }
+          double lat, lon;
+          if (sat::hw::gps_new_position(id(obs_lat).state, id(obs_lon).state, lat, lon)) {
+            id(obs_lat).make_call().set_value(lat).perform();
+            id(obs_lon).make_call().set_value(lon).perform();
+          } else if (sat::hw::gps_locked() && sat::hw::gps.applied) {
+            if (fabs(id(obs_lat).state - sat::hw::gps.applied_lat) > 1e-6) id(obs_lat).publish_state(sat::hw::gps.applied_lat);
+            if (fabs(id(obs_lon).state - sat::hw::gps.applied_lon) > 1e-6) id(obs_lon).publish_state(sat::hw::gps.applied_lon);
+          }
+          const float mag = sat::hw::magnetic_heading(id(compass_reverse).state);
+          if (!std::isnan(mag)) {
+            const float h = sat::hw::wrap360(mag + sat::declination() + id(compass_offset).state);
+            const float cur = id(map_heading).state;
+            const float diff = (std::isnan(sat::hw::head_pub) || std::isnan(cur)) ? 360.0f : sat::hw::angle_diff(h, cur);
+            if (sat::heading_update_due(diff, esphome::millis() - sat::head_last_ms, lv_display_get_inactive_time(nullptr))) {
+              sat::head_last_ms = esphome::millis();
+              sat::hw::head_pub = roundf(h) >= 360 ? 0 : roundf(h);
+              id(map_heading).publish_state(sat::hw::head_pub);
+            }
+          }
+          if (sat::hw::compass_calibrating()) {
+            char b[120];
+            const int left = (int) ((int32_t) (sat::hw::compass.cal_end_ms - esphome::millis()) / 1000);
+            char ls[16];
+            sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));
+            snprintf(b, sizeof(b), "Compass calibration: turn the display slowly\nthrough a full circle (%s)", ls);
+            sat::show_notice(b, 3);
+          }
+          {
+            char lb[24], st[24];
+            if (sat::hw::compass_calibrating()) {
+              const int left = (int) ((int32_t) (sat::hw::compass.cal_end_ms - esphome::millis()) / 1000);
+              char ls[16];
+              sat::fmt_dur(left > 0 ? left : 0, ls, sizeof(ls));
+              snprintf(lb, sizeof(lb), "Turn... %s", ls);
+              snprintf(st, sizeof(st), "%s", "turn slowly");
+            } else {
+              snprintf(lb, sizeof(lb), "%s", "Calibrate");
+              snprintf(st, sizeof(st), "%s", !sat::hw::compass_present() ? "no compass"
+                                             : sat::hw::compass_calibrated() ? "calibrated" : "not calibrated");
+            }
+            if (strcmp(lv_label_get_text(id(lbl_cal)), lb) != 0) lv_label_set_text(id(lbl_cal), lb);
+            if (strcmp(lv_label_get_text(id(lbl_cal_state)), st) != 0) lv_label_set_text(id(lbl_cal_state), st);
+            const bool can = sat::hw::compass_present();
+            if (can == lv_obj_has_state(id(btn_cal), LV_STATE_DISABLED)) {
+              if (can) lv_obj_remove_state(id(btn_cal), LV_STATE_DISABLED);
+              else lv_obj_add_state(id(btn_cal), LV_STATE_DISABLED);
+              sat::field_enable(id(ta_offset), can);
+              lv_obj_set_style_text_color(id(lbl_cal), lv_color_hex(can ? 0xEEF2FF : 0x4A5577), 0);
+            }
+          }
+          sat::set_locks(sat::hw::gps_locked(), sat::hw::heading_locked());
+          if (id(wifi_page)->is_showing()) {
+            char hw[96], g[48], c[48];
+            const auto &gs = sat::hw::gps;
+            if (gs.state == sat::hw::GPS_FIX)
+              snprintf(g, sizeof(g), "GPS: connected, fix (%d sat)", gs.sats);
+            else if (gs.state == sat::hw::GPS_SEARCHING)
+              snprintf(g, sizeof(g), "GPS: connected, searching");
+            else
+              snprintf(g, sizeof(g), "GPS: not connected");
+            if (sat::hw::compass_present())
+              snprintf(c, sizeof(c), "Compass: connected (%s)", sat::hw::compass_chip());
+            else
+              snprintf(c, sizeof(c), "Compass: not connected");
+            snprintf(hw, sizeof(hw), "%s\n%s", g, c);
+            if (strcmp(lv_label_get_text(id(wifi_hw)), hw) != 0) lv_label_set_text(id(wifi_hw), hw);
+          }
+          char src[48];
+          if (sat::hw::gps_locked())
+            snprintf(src, sizeof(src), "GPS (%d satellites)", sat::hw::gps.sats);
+          else if (sat::hw::gps.state != sat::hw::GPS_ABSENT)
+            snprintf(src, sizeof(src), "Manual; GPS searching (%d satellites)", sat::hw::gps.sats);
+          else
+            snprintf(src, sizeof(src), "Manual");
+          if (id(location_source).state != src) id(location_source).publish_state(src);
+          if (sat::hw::heading_locked())
+            snprintf(src, sizeof(src), "Compass (%s%s)", sat::hw::compass_chip(), sat::hw::compass_calibrated() ? "" : ", not calibrated");
+          else
+            snprintf(src, sizeof(src), "Manual");
+          if (id(heading_source).state != src) id(heading_source).publish_state(src);
   - interval: 2s
     id: interval_7
     then:
       - lambda: sat::tick();
       - lambda: |-
-          ...
+          if (id(auto_close).state && lv_display_get_inactive_time(nullptr) >= 60000 && !sat::rocket::active() && !id(wifi_page)->is_showing()) {
+            if (id(settings_page)->is_showing())
+              lv_obj_send_event(id(btn_settings_cancel), LV_EVENT_CLICKED, nullptr);
+            else if (id(list_page)->is_showing() || id(debug_page)->is_showing() || id(debug2_page)->is_showing() ||
+                     id(about_page)->is_showing())
+              id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_NONE, 0);
+            sat::idle_close();
+            sat::upd::idle_close();
+            sat::sdfw::idle_close();
+          }
+      - lambda: |-
+          static tracker::boot::Tracker bt;
+          const auto link = tracker::boot::classify(id(wifi_comp).is_connected(), id(wifi_comp).is_ap_active());
+          const bool on_status = id(wifi_page)->is_showing();
+          const auto st = tracker::boot::step(bt, link, esphome::millis(), on_status, id(settings_page)->is_showing(), true);
+          if (st.page == tracker::boot::TO_RACE)
+            id(lvgl_comp)->show_page(id(sky_page)->index, LV_SCREEN_LOAD_ANIM_FADE_IN, 300);
+          else if (st.page == tracker::boot::TO_STATUS)
+            id(lvgl_comp)->show_page(id(wifi_page)->index, LV_SCREEN_LOAD_ANIM_FADE_IN, 300);
+          if (link != tracker::boot::CONNECTED) {
+            char b[128];
+            if (link == tracker::boot::CONNECTING) {
+              const auto sta_entry = id(wifi_comp).get_sta();
+              const auto ssid = sta_entry.get_ssid();
+              char sta[40];
+              snprintf(sta, sizeof(sta), "%.*s", (int) ssid.size(), ssid.c_str());
+              tracker::boot::body_for(link, sta[0] ? sta : "${wifi_name}", "", b, sizeof(b));
+            } else {
+              const auto ap_entry = id(wifi_comp).get_ap();
+              const auto ap = ap_entry.get_ssid();
+              tracker::boot::body_for(link, "", ap.c_str(), b, sizeof(b));
+            }
+            if (st.link_changed)
+              lv_label_set_text(id(wifi_title), tracker::boot::title_for(link));
+            if (strcmp(lv_label_get_text(id(wifi_body)), b) != 0)
+              lv_label_set_text(id(wifi_body), b);
+          }
 
 # ------------------------------------------------------------------ Home Assistant (ARCH-9)
 sensor:
